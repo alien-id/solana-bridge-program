@@ -1,0 +1,281 @@
+use crate::utils::{get_bridge_config_address, get_mint_authority_address};
+use anchor_client::{solana_sdk::pubkey::Pubkey, Program};
+use anchor_lang::solana_program::system_program;
+use anyhow::{anyhow, Result};
+use solana_bridge_program::{
+    constants::NUM_ADMINS,
+    instructions::update_config::UpdateConfigParams,
+    state::BridgeConfig,
+};
+use std::sync::Arc;
+use anchor_client::solana_sdk::signature::Keypair;
+
+pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
+
+    let config: BridgeConfig = program
+        .account::<BridgeConfig>(bridge_config_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
+
+    println!("\n=== Bridge Program State ===\n");
+    println!("Program ID:            {}", program_id);
+    println!("Bridge Config:         {}", bridge_config_pubkey);
+    println!("Active:                {}", config.is_active);
+    println!("WALN Mint:             {}", config.waln_mint);
+    println!("Bridge Authority:      {}", config.bridge_authority);
+
+    println!("\n--- Admins ---");
+    for (i, admin) in config.admins.iter().enumerate() {
+        println!(
+            "  Admin {}: {} | enable_vote: {} | config_vote: {}",
+            i + 1,
+            admin,
+            config.enable_votes[i],
+            config.config_votes[i],
+        );
+    }
+
+    println!("\n--- Config ---");
+    println!("Enable Threshold:      {}/{}", config.enable_threshold, NUM_ADMINS);
+    println!("Max Diff BPS:          {} ({:.2}%)", config.max_diff_bps, config.max_diff_bps as f64 / 100.0);
+    println!("Balance Staleness:     {} seconds", config.balance_staleness_sec);
+
+    println!("\n--- Balances ---");
+    println!(
+        "Locked ALN Balance:    {} ({:.6} ALN)",
+        config.locked_aln_balance,
+        config.locked_aln_balance as f64 / 1e9
+    );
+    println!(
+        "Total Minted WALN:     {} ({:.6} WALN)",
+        config.total_minted_waln,
+        config.total_minted_waln as f64 / 1e9
+    );
+
+    println!("\n--- Balance Update ---");
+    if config.last_balance_update == 0 {
+        println!("Last Balance Update:   never");
+    } else {
+        println!("Last Balance Update:   {} (unix timestamp)", config.last_balance_update);
+    }
+
+    if config.pending_config_hash != [0u8; 32] {
+        println!("\n--- Pending Config Vote ---");
+        let hash_hex: String = config.pending_config_hash.iter().map(|b| format!("{:02x}", b)).collect();
+        println!("Pending Config Hash:   {}", hash_hex);
+    }
+
+    Ok(())
+}
+
+pub fn handle_initialize(
+    program: &Program<Arc<Keypair>>,
+    waln_mint: Pubkey,
+    admins: [Pubkey; NUM_ADMINS],
+    enable_threshold: u8,
+    bridge_authority: Pubkey,
+    max_diff_bps: u16,
+    balance_staleness_sec: i64,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+    let (mint_authority, _) = get_mint_authority_address(&program_id);
+
+    println!("Initializing bridge program...");
+    println!("  WALN Mint:            {}", waln_mint);
+    for (i, admin) in admins.iter().enumerate() {
+        println!("  Admin {}:              {}", i + 1, admin);
+    }
+    println!("  Enable Threshold:     {}/{}", enable_threshold, NUM_ADMINS);
+    println!("  Bridge Authority:     {}", bridge_authority);
+    println!("  Max Diff BPS:         {} ({:.2}%)", max_diff_bps, max_diff_bps as f64 / 100.0);
+    println!("  Balance Staleness:    {} seconds", balance_staleness_sec);
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::Initialize {
+            deployer: program.payer(),
+            bridge_config,
+            waln_mint,
+            mint_authority,
+            token_program: anchor_spl::token_2022::ID,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::Initialize {
+            params: solana_bridge_program::instructions::InitializeParams {
+                admins,
+                enable_threshold,
+                bridge_authority,
+                max_diff_bps,
+                balance_staleness_sec,
+            },
+        })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_disable(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Disabling bridge...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::Disable {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::Disable {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_vote_enable(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Voting to enable bridge...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteEnable {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::VoteEnable {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_update_locked_balance(
+    program: &Program<Arc<Keypair>>,
+    new_balance: u64,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!(
+        "Updating locked ALN balance to {} ({:.6} ALN)...",
+        new_balance,
+        new_balance as f64 / 1e9
+    );
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::UpdateLockedBalance {
+            bridge_authority: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::UpdateLockedBalance { new_balance })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_vote_update_config(
+    program: &Program<Arc<Keypair>>,
+    max_diff_bps: Option<u16>,
+    balance_staleness_sec: Option<i64>,
+    enable_threshold: Option<u8>,
+    bridge_authority: Option<Pubkey>,
+    new_admins: Option<[Pubkey; NUM_ADMINS]>,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Voting to update config...");
+    if let Some(v) = max_diff_bps {
+        println!("  max_diff_bps:         {} ({:.2}%)", v, v as f64 / 100.0);
+    }
+    if let Some(v) = balance_staleness_sec {
+        println!("  balance_staleness_sec: {} seconds", v);
+    }
+    if let Some(v) = enable_threshold {
+        println!("  enable_threshold:     {}/{}", v, NUM_ADMINS);
+    }
+    if let Some(v) = bridge_authority {
+        println!("  bridge_authority:     {}", v);
+    }
+    if let Some(admins) = &new_admins {
+        for (i, admin) in admins.iter().enumerate() {
+            println!("  new admin {}:          {}", i + 1, admin);
+        }
+    }
+
+    let params = UpdateConfigParams {
+        max_diff_bps,
+        balance_staleness_sec,
+        enable_threshold,
+        bridge_authority,
+        admins: new_admins,
+    };
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteUpdateConfig {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::VoteUpdateConfig { params })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_mint_waln(
+    program: &Program<Arc<Keypair>>,
+    recipient: Pubkey,
+    amount: u64,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
+    let (mint_authority, _) = get_mint_authority_address(&program_id);
+
+    let config: BridgeConfig = program
+        .account::<BridgeConfig>(bridge_config_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
+
+    let waln_mint = config.waln_mint;
+
+    let recipient_token_account =
+        anchor_spl::associated_token::get_associated_token_address_with_program_id(
+            &recipient,
+            &waln_mint,
+            &anchor_spl::token_2022::ID,
+        );
+
+    println!(
+        "Minting {} WALN to recipient: {}",
+        amount as f64 / 1e9,
+        recipient
+    );
+    println!("  WALN Mint:            {}", waln_mint);
+    println!("  Recipient ATA:        {}", recipient_token_account);
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::MintWaln {
+            bridge_authority: program.payer(),
+            bridge_config: bridge_config_pubkey,
+            waln_mint,
+            recipient_token_account,
+            recipient,
+            mint_authority,
+            token_program: anchor_spl::token_2022::ID,
+        })
+        .args(solana_bridge_program::instruction::MintWaln { amount })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
