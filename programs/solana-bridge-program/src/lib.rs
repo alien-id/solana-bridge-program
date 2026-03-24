@@ -1,0 +1,39 @@
+use anchor_lang::prelude::*;
+
+pub mod constants;
+pub mod errors;
+pub mod state;
+pub mod instructions;
+
+use instructions::*;
+
+declare_id!("7PpgJNNMjErw5nS2y4mrKJa7xq3foYhDuC2MeLPBybat");
+
+#[program]
+pub mod solana_bridge_program {
+    use super::*;
+
+    pub fn initialize(ctx: Context<Initialize>, params: initialize::InitializeParams) -> Result<()> {
+        initialize::handler(ctx, params)
+    }
+
+    pub fn mint_waln(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
+        mint_waln::handler(ctx, amount)
+    }
+
+    pub fn disable(ctx: Context<Disable>) -> Result<()> {
+        disable::handler(ctx)
+    }
+
+    pub fn vote_enable(ctx: Context<VoteEnable>) -> Result<()> {
+        vote_enable::handler(ctx)
+    }
+
+    pub fn update_locked_balance(ctx: Context<UpdateLockedBalance>, new_balance: u64) -> Result<()> {
+        update_locked_balance::handler(ctx, new_balance)
+    }
+
+    pub fn vote_update_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {
+        update_config::handler(ctx, params)
+    }
+}

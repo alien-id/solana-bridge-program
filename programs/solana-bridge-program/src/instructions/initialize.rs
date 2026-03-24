@@ -1,0 +1,108 @@
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program::invoke;
+use anchor_spl::token_2022::Token2022;
+use anchor_spl::token_interface::{Mint, spl_token_2022};
+use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
+use crate::errors::BridgeError;
+use crate::state::BridgeConfig;
+
+#[derive(AnchorSerialize, AnchorDeserialize)]
+pub struct InitializeParams {
+    pub admins: [Pubkey; NUM_ADMINS],
+    pub enable_threshold: u8,
+    pub bridge_authority: Pubkey,
+    pub max_diff_bps: u16,
+    pub balance_staleness_sec: i64,
+}
+
+#[derive(Accounts)]
+pub struct Initialize<'info> {
+    #[account(mut)]
+    pub deployer: Signer<'info>,
+
+    #[account(
+        init,
+        payer = deployer,
+        space = 8 + BridgeConfig::INIT_SPACE,
+        seeds = [BRIDGE_CONFIG_SEED],
+        bump
+    )]
+    pub bridge_config: Account<'info, BridgeConfig>,
+
+    #[account(
+        mut,
+        mint::token_program = token_program,
+    )]
+    pub waln_mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        seeds = [MINT_AUTHORITY_SEED],
+        bump
+    )]
+    pub mint_authority: SystemAccount<'info>,
+
+    pub token_program: Program<'info, Token2022>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()> {
+    require!(
+        params.enable_threshold >= 1 && params.enable_threshold <= NUM_ADMINS as u8,
+        BridgeError::InvalidThreshold
+    );
+
+    require!(
+        params.bridge_authority != Pubkey::default(),
+        BridgeError::InvalidPubkey
+    );
+
+    require!(
+        params.balance_staleness_sec > 0,
+        BridgeError::InvalidParam
+    );
+
+    for i in 0..NUM_ADMINS {
+        require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
+        for j in (i + 1)..NUM_ADMINS {
+            require!(
+                params.admins[i] != params.admins[j],
+                BridgeError::DuplicateAdmin
+            );
+        }
+    }
+
+    let config = &mut ctx.accounts.bridge_config;
+    config.is_active = false;
+    config.admins = params.admins;
+    config.enable_threshold = params.enable_threshold;
+    config.bridge_authority = params.bridge_authority;
+    config.waln_mint = ctx.accounts.waln_mint.key();
+    config.mint_authority_bump = ctx.bumps.mint_authority;
+    config.locked_aln_balance = 0;
+    config.total_minted_waln = 0;
+    config.max_diff_bps = params.max_diff_bps;
+    config.last_balance_update = 0;
+    config.balance_staleness_sec = params.balance_staleness_sec;
+    config.enable_votes = [false; NUM_ADMINS];
+    config.config_votes = [false; NUM_ADMINS];
+    config.pending_config_hash = [0u8; 32];
+
+    let mint_authority_key = ctx.accounts.mint_authority.key();
+    let ix = spl_token_2022::instruction::set_authority(
+        &spl_token_2022::id(),
+        &ctx.accounts.waln_mint.key(),
+        Some(&mint_authority_key),
+        spl_token_2022::instruction::AuthorityType::MintTokens,
+        &ctx.accounts.deployer.key(),
+        &[],
+    ).map_err(|_| error!(BridgeError::Overflow))?;
+    invoke(
+        &ix,
+        &[
+            ctx.accounts.waln_mint.to_account_info(),
+            ctx.accounts.deployer.to_account_info(),
+        ],
+    )?;
+
+    Ok(())
+}
