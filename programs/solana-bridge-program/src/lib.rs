@@ -2,6 +2,7 @@ use anchor_lang::prelude::*;
 
 pub mod constants;
 pub mod errors;
+pub mod events;
 pub mod state;
 pub mod instructions;
 
@@ -21,12 +22,12 @@ pub mod solana_bridge_program {
         mint_waln::handler(ctx, amount)
     }
 
-    pub fn disable(ctx: Context<Disable>) -> Result<()> {
-        disable::handler(ctx)
+    pub fn disable(ctx: Context<Disable>, target: state::PauseTarget) -> Result<()> {
+        disable::handler(ctx, target)
     }
 
-    pub fn vote_enable(ctx: Context<VoteEnable>) -> Result<()> {
-        vote_enable::handler(ctx)
+    pub fn vote_enable(ctx: Context<VoteEnable>, target: state::PauseTarget) -> Result<()> {
+        vote_enable::handler(ctx, target)
     }
 
     pub fn update_locked_balance(ctx: Context<UpdateLockedBalance>, new_balance: u64) -> Result<()> {

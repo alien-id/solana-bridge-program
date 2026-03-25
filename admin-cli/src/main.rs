@@ -11,7 +11,7 @@ use anchor_client::{
 };
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
-use solana_bridge_program::id;
+use solana_bridge_program::{id, state::PauseTarget};
 use std::fs;
 use std::sync::Arc;
 
@@ -56,8 +56,14 @@ enum Commands {
         #[arg(long)]
         balance_staleness_sec: i64,
     },
-    Disable,
-    VoteEnable,
+    Disable {
+        #[arg(long, value_parser = parse_pause_target)]
+        target: PauseTarget,
+    },
+    VoteEnable {
+        #[arg(long, value_parser = parse_pause_target)]
+        target: PauseTarget,
+    },
     UpdateLockedBalance {
         new_balance: u64,
     },
@@ -76,11 +82,27 @@ enum Commands {
         new_admin2: Option<String>,
         #[arg(long)]
         new_admin3: Option<String>,
+        #[arg(long)]
+        max_amount_per_slots: Option<u64>,
+        #[arg(long)]
+        slot_window: Option<u64>,
+        #[arg(long)]
+        max_amount_per_seconds: Option<u64>,
+        #[arg(long)]
+        time_window: Option<i64>,
     },
     MintWaln {
         recipient: String,
         amount: u64,
     },
+}
+
+fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
+    match s.to_lowercase().as_str() {
+        "mint" => Ok(PauseTarget::Mint),
+        "burn" => Ok(PauseTarget::Burn),
+        _ => Err(format!("Invalid pause target '{}': must be 'mint' or 'burn'", s)),
+    }
 }
 
 fn get_program_client(
@@ -175,8 +197,8 @@ fn main() -> Result<()> {
                 balance_staleness_sec,
             )?
         }
-        Commands::Disable => handle_disable(&program)?,
-        Commands::VoteEnable => handle_vote_enable(&program)?,
+        Commands::Disable { target } => handle_disable(&program, target)?,
+        Commands::VoteEnable { target } => handle_vote_enable(&program, target)?,
         Commands::UpdateLockedBalance { new_balance } => {
             handle_update_locked_balance(&program, new_balance)?
         }
@@ -188,6 +210,10 @@ fn main() -> Result<()> {
             new_admin1,
             new_admin2,
             new_admin3,
+            max_amount_per_slots,
+            slot_window,
+            max_amount_per_seconds,
+            time_window,
         } => {
             let bridge_authority = bridge_authority
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
@@ -211,6 +237,10 @@ fn main() -> Result<()> {
                 enable_threshold,
                 bridge_authority,
                 new_admins,
+                max_amount_per_slots,
+                slot_window,
+                max_amount_per_seconds,
+                time_window,
             )?
         }
         Commands::MintWaln { recipient, amount } => {

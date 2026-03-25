@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, MAX_DIFF_BPS_CAP, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::BridgeConfig;
 
@@ -47,7 +47,7 @@ pub struct Initialize<'info> {
 
 pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()> {
     require!(
-        params.enable_threshold >= 1 && params.enable_threshold <= NUM_ADMINS as u8,
+        params.enable_threshold >= 2 && params.enable_threshold <= NUM_ADMINS as u8,
         BridgeError::InvalidThreshold
     );
 
@@ -61,8 +61,17 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidParam
     );
 
+    require!(
+        params.max_diff_bps <= MAX_DIFF_BPS_CAP,
+        BridgeError::MaxDiffBpsTooHigh
+    );
+
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
+        require!(
+            params.admins[i] != params.bridge_authority,
+            BridgeError::AdminIsBridgeAuthority
+        );
         for j in (i + 1)..NUM_ADMINS {
             require!(
                 params.admins[i] != params.admins[j],
@@ -72,7 +81,8 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     }
 
     let config = &mut ctx.accounts.bridge_config;
-    config.is_active = false;
+    config.mint_paused = false;
+    config.burn_paused = false;
     config.admins = params.admins;
     config.enable_threshold = params.enable_threshold;
     config.bridge_authority = params.bridge_authority;
@@ -83,9 +93,18 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.max_diff_bps = params.max_diff_bps;
     config.last_balance_update = 0;
     config.balance_staleness_sec = params.balance_staleness_sec;
-    config.enable_votes = [false; NUM_ADMINS];
+    config.enable_mint_votes = [false; NUM_ADMINS];
+    config.enable_burn_votes = [false; NUM_ADMINS];
     config.config_votes = [false; NUM_ADMINS];
     config.pending_config_hash = [0u8; 32];
+    config.max_amount_per_slots = 0;
+    config.slot_window = 0;
+    config.max_amount_per_seconds = 0;
+    config.time_window = 0;
+    config.slot_window_start = 0;
+    config.slot_window_minted = 0;
+    config.time_window_start = 0;
+    config.time_window_minted = 0;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(
@@ -95,7 +114,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         spl_token_2022::instruction::AuthorityType::MintTokens,
         &ctx.accounts.deployer.key(),
         &[],
-    ).map_err(|_| error!(BridgeError::Overflow))?;
+    ).map_err(|_| error!(BridgeError::CpiError))?;
     invoke(
         &ix,
         &[

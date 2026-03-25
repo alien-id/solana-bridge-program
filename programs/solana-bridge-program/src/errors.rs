@@ -30,4 +30,22 @@ pub enum BridgeError {
     SafeCastOverflow,
     #[msg("Invalid parameter value")]
     InvalidParam,
+    #[msg("Minting is paused")]
+    MintPaused,
+    #[msg("Burning is paused")]
+    BurnPaused,
+    #[msg("Supply mismatch: on-chain supply differs from total_minted_waln")]
+    SupplyMismatch,
+    #[msg("Rate limit exceeded")]
+    RateLimitExceeded,
+    #[msg("Admin address must not equal bridge authority")]
+    AdminIsBridgeAuthority,
+    #[msg("CPI call failed")]
+    CpiError,
+    #[msg("Rate limit window must be > 0 when max amount is set")]
+    InvalidRateLimitConfig,
+    #[msg("max_diff_bps exceeds maximum allowed cap")]
+    MaxDiffBpsTooHigh,
+    #[msg("Target is not currently paused")]
+    NotPaused,
 }

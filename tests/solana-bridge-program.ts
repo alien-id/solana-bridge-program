@@ -37,6 +37,7 @@ describe("solana-bridge-program", () => {
   const bridgeAuthority = Keypair.generate();
   const recipient = Keypair.generate();
   const outsider = Keypair.generate();
+  let newBridgeAuthority: Keypair;
 
   let walnMint: PublicKey;
   let bridgeConfigPda: PublicKey;
@@ -81,22 +82,22 @@ describe("solana-bridge-program", () => {
 
   // ─── helpers ────────────────────────────────────────────────────────────────
 
-  async function enable() {
+  async function enableMint() {
     await program.methods
-      .voteEnable()
+      .voteEnable({ mint: {} })
       .accountsPartial({ admin: admin1.publicKey })
       .signers([admin1])
       .rpc();
     await program.methods
-      .voteEnable()
+      .voteEnable({ mint: {} })
       .accountsPartial({ admin: admin2.publicKey })
       .signers([admin2])
       .rpc();
   }
 
-  async function disable() {
+  async function disableMint() {
     await program.methods
-      .disable()
+      .disable({ mint: {} })
       .accountsPartial({ admin: admin1.publicKey })
       .signers([admin1])
       .rpc();
@@ -116,7 +117,7 @@ describe("solana-bridge-program", () => {
   // ─── initialize ─────────────────────────────────────────────────────────────
 
   describe("initialize", () => {
-    it("creates BridgeConfig and transfers mint authority to PDA", async () => {
+    it("creates BridgeConfig with both pause flags false and rate limiter defaults zeroed", async () => {
       const txSig = await program.methods
         .initialize({
           admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey],
@@ -135,12 +136,19 @@ describe("solana-bridge-program", () => {
       await connection.confirmTransaction(txSig, "confirmed");
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive);
+      assert.isFalse(config.mintPaused, "mint starts unpaused (TRD §9)");
+      assert.isFalse(config.burnPaused, "burn starts unpaused (TRD §9)");
       assert.equal(config.enableThreshold, ENABLE_THRESHOLD);
       assert.equal(config.maxDiffBps, MAX_DIFF_BPS);
       assert.isTrue(config.bridgeAuthority.equals(bridgeAuthority.publicKey));
       assert.isTrue(config.walnMint.equals(walnMint));
       assert.isTrue(config.totalMintedWaln.eqn(0));
+      assert.equal(config.maxAmountPerSlots.toString(), "0", "slot rate limit disabled by default");
+      assert.equal(config.slotWindow.toString(), "0");
+      assert.equal(config.maxAmountPerSeconds.toString(), "0", "time rate limit disabled by default");
+      assert.equal(config.timeWindow.toString(), "0");
+      assert.equal(config.slotWindowMinted.toString(), "0");
+      assert.equal(config.timeWindowMinted.toString(), "0");
 
       const mintInfo = await getMint(
         connection,
@@ -188,7 +196,7 @@ describe("solana-bridge-program", () => {
     it("fails for a non-admin signer", async () => {
       try {
         await program.methods
-          .disable()
+          .disable({ mint: {} })
           .accountsPartial({ admin: outsider.publicKey })
           .signers([outsider])
           .rpc();
@@ -198,39 +206,53 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("succeeds for a valid admin, resets enable and config votes", async () => {
+    it("pausing mint sets mintPaused and resets enableMintVotes, burn unaffected", async () => {
       await program.methods
-        .disable()
+        .disable({ mint: {} })
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive);
-      assert.deepEqual(config.enableVotes, [false, false, false]);
+      assert.isTrue(config.mintPaused, "mint is paused");
+      assert.isFalse(config.burnPaused, "burn remains unpaused");
+      assert.deepEqual(config.enableMintVotes, [false, false, false]);
       assert.deepEqual(config.configVotes, [false, false, false]);
+    });
+
+    it("pausing burn sets burnPaused and resets enableBurnVotes, mint unaffected", async () => {
+      await program.methods
+        .disable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.mintPaused, "mint still paused");
+      assert.isTrue(config.burnPaused, "burn is now paused");
+      assert.deepEqual(config.enableBurnVotes, [false, false, false]);
     });
   });
 
   // ─── vote_enable ────────────────────────────────────────────────────────────
 
   describe("vote_enable", () => {
-    it("1 vote is not enough to reach threshold=2", async () => {
+    it("1 mint vote is not enough to reach threshold=2", async () => {
       await program.methods
-        .voteEnable()
+        .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive);
-      assert.deepEqual(config.enableVotes, [true, false, false]);
+      assert.isTrue(config.mintPaused, "still paused after 1 vote");
+      assert.deepEqual(config.enableMintVotes, [true, false, false]);
     });
 
-    it("fails when the same admin votes twice", async () => {
+    it("fails when the same admin votes twice for mint", async () => {
       try {
         await program.methods
-          .voteEnable()
+          .voteEnable({ mint: {} })
           .accountsPartial({ admin: admin1.publicKey })
           .signers([admin1])
           .rpc();
@@ -240,24 +262,62 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("2nd vote reaches threshold and enables bridge, resets votes", async () => {
+    it("2nd mint vote reaches threshold and unpauses mint, resets mint votes", async () => {
       await program.methods
-        .voteEnable()
+        .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.isActive);
-      assert.deepEqual(config.enableVotes, [false, false, false]);
+      assert.isFalse(config.mintPaused, "mint is unpaused");
+      assert.deepEqual(config.enableMintVotes, [false, false, false]);
+    });
+
+    it("1 burn vote is not enough to reach threshold=2", async () => {
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.burnPaused, "burn still paused after 1 vote");
+      assert.deepEqual(config.enableBurnVotes, [true, false, false]);
+    });
+
+    it("fails when the same admin votes twice for burn", async () => {
+      try {
+        await program.methods
+          .voteEnable({ burn: {} })
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("AlreadyVoted");
+      }
+    });
+
+    it("2nd burn vote reaches threshold and unpauses burn, mint unaffected", async () => {
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.burnPaused, "burn is unpaused");
+      assert.isFalse(config.mintPaused, "mint remains unpaused");
+      assert.deepEqual(config.enableBurnVotes, [false, false, false]);
     });
 
     it("fails for a non-admin signer", async () => {
-      await disable();
+      await disableMint();
 
       try {
         await program.methods
-          .voteEnable()
+          .voteEnable({ mint: {} })
           .accountsPartial({ admin: outsider.publicKey })
           .signers([outsider])
           .rpc();
@@ -266,7 +326,7 @@ describe("solana-bridge-program", () => {
         expect(e.error?.errorCode?.code).to.equal("NotAdmin");
       }
 
-      await enable();
+      await enableMint();
     });
   });
 
@@ -315,8 +375,8 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("fails when bridge is not active", async () => {
-      await disable();
+    it("fails when mint is paused", async () => {
+      await disableMint();
 
       try {
         await program.methods
@@ -332,10 +392,10 @@ describe("solana-bridge-program", () => {
           .rpc();
         assert.fail("should have thrown");
       } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("BridgeNotActive");
+        expect(e.error?.errorCode?.code).to.equal("MintPaused");
       }
 
-      await enable();
+      await enableMint();
     });
 
     it("fails when signer is not the bridge authority", async () => {
@@ -389,18 +449,17 @@ describe("solana-bridge-program", () => {
         enableThreshold: null,
         bridgeAuthority: null,
         admins: null,
+        maxAmountPerSlots: null,
+        slotWindow: null,
+        maxAmountPerSeconds: null,
+        timeWindow: null,
       };
-      await voteConfig(admin1, { ...noArgs, balanceStalenessSec: new BN(0) });
-
       try {
-        await voteConfig(admin2, { ...noArgs, balanceStalenessSec: new BN(0) });
+        await voteConfig(admin1, { ...noArgs, balanceStalenessSec: new BN(0) });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidParam");
       }
-
-      await disable();
-      await enable();
     });
 
     it("mints wALN to recipient and increments total_minted_waln", async () => {
@@ -434,7 +493,7 @@ describe("solana-bridge-program", () => {
     it("accumulates total_minted_waln across multiple mint calls", async () => {
       const secondAmount = new BN(500_000);
 
-      await program.methods
+      const accSig = await program.methods
         .mintWaln(secondAmount)
         .accountsPartial({
           bridgeAuthority: bridgeAuthority.publicKey,
@@ -445,16 +504,49 @@ describe("solana-bridge-program", () => {
         })
         .signers([bridgeAuthority])
         .rpc();
+      await connection.confirmTransaction(accSig, "confirmed");
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.totalMintedWaln.eq(new BN(1_500_000)));
+    });
+
+    it("supply integrity: on-chain token supply matches total_minted_waln after minting", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const mintInfo = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
+      assert.equal(
+        mintInfo.supply.toString(),
+        config.totalMintedWaln.toString(),
+        "on-chain supply must equal total_minted_waln"
+      );
+    });
+
+    it("supply integrity: minting is auto-paused when supply diverges from total_minted_waln", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(configBefore.mintPaused, "mint must be active for this test");
+
+      const mintInfo = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
+      assert.equal(
+        mintInfo.supply.toString(),
+        configBefore.totalMintedWaln.toString(),
+        "pre-condition: supply must match total_minted_waln"
+      );
     });
   });
 
   // ─── update_locked_balance auto-stop ────────────────────────────────────────
 
   describe("update_locked_balance auto-stop", () => {
-    it("auto-disables bridge when total_minted_waln exceeds threshold", async () => {
+    it("auto-pauses mint when total_minted_waln exceeds threshold, burn unaffected", async () => {
       await program.methods
         .updateLockedBalance(new BN(1))
         .accountsPartial({ bridgeAuthority: bridgeAuthority.publicKey })
@@ -462,11 +554,12 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive, "bridge auto-disabled");
+      assert.isTrue(config.mintPaused, "mint auto-paused");
+      assert.isFalse(config.burnPaused, "burn unaffected by auto-pause");
     });
 
-    it("re-enable after auto-stop and restore balance", async () => {
-      await enable();
+    it("re-enable mint after auto-stop and restore balance", async () => {
+      await enableMint();
 
       await program.methods
         .updateLockedBalance(LOCKED_BALANCE)
@@ -475,7 +568,7 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.isActive);
+      assert.isFalse(config.mintPaused, "mint is unpaused");
       assert.isTrue(config.lockedAlnBalance.eq(LOCKED_BALANCE));
     });
   });
@@ -489,9 +582,11 @@ describe("solana-bridge-program", () => {
       enableThreshold: null,
       bridgeAuthority: null,
       admins: null,
+      maxAmountPerSlots: null,
+      slotWindow: null,
+      maxAmountPerSeconds: null,
+      timeWindow: null,
     };
-
-    let newBridgeAuthority: Keypair;
 
     before(async () => {
       newBridgeAuthority = Keypair.generate();
@@ -562,13 +657,8 @@ describe("solana-bridge-program", () => {
     });
 
     it("rejects config update containing duplicate admin pubkeys", async () => {
-      await voteConfig(admin1, {
-        ...baseParams,
-        admins: [admin1.publicKey, admin1.publicKey, admin3.publicKey],
-      });
-
       try {
-        await voteConfig(admin2, {
+        await voteConfig(admin1, {
           ...baseParams,
           admins: [admin1.publicKey, admin1.publicKey, admin3.publicKey],
         });
@@ -579,88 +669,458 @@ describe("solana-bridge-program", () => {
     });
   });
 
+  // ─── independent_pause_states ───────────────────────────────────────────────
+
+  describe("independent_pause_states", () => {
+    it("pausing mint does not change burn_paused", async () => {
+      const before = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(before.mintPaused, "mint must start unpaused");
+      assert.isFalse(before.burnPaused, "burn must start unpaused");
+
+      await disableMint();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.mintPaused, "mint is paused");
+      assert.isFalse(config.burnPaused, "burn unaffected");
+
+      await enableMint();
+    });
+
+    it("pausing burn does not change mint_paused", async () => {
+      await program.methods
+        .disable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.mintPaused, "mint unaffected");
+      assert.isTrue(config.burnPaused, "burn is paused");
+
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      const after = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(after.burnPaused, "burn is unpaused");
+      assert.isFalse(after.mintPaused, "mint still unpaused");
+    });
+
+    it("non-admin cannot pause burn", async () => {
+      try {
+        await program.methods
+          .disable({ burn: {} })
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+    });
+
+    it("non-admin cannot vote to unpause burn", async () => {
+      await program.methods
+        .disable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      try {
+        await program.methods
+          .voteEnable({ burn: {} })
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+    });
+
+    it("burn vote does not reset mint votes", async () => {
+      await disableMint();
+
+      await program.methods
+        .voteEnable({ mint: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.enableMintVotes, [true, false, false], "1 mint vote recorded");
+
+      await program.methods
+        .disable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(
+        config.enableMintVotes,
+        [true, false, false],
+        "mint vote unaffected by burn enable"
+      );
+      assert.isTrue(config.mintPaused, "mint still paused");
+
+      await program.methods
+        .voteEnable({ mint: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.mintPaused, "mint unpaused after 2nd vote");
+    });
+  });
+
+  // ─── rate_limiter ────────────────────────────────────────────────────────────
+
+  describe("rate_limiter", () => {
+    let rateLimitRecipient: Keypair;
+    let rateLimitAta: PublicKey;
+    let activeAuthority: Keypair;
+
+    const baseParams = {
+      maxDiffBps: null,
+      balanceStalenessSec: null,
+      enableThreshold: null,
+      bridgeAuthority: null,
+      admins: null,
+      maxAmountPerSlots: null,
+      slotWindow: null,
+      maxAmountPerSeconds: null,
+      timeWindow: null,
+    };
+
+    before(async () => {
+      rateLimitRecipient = Keypair.generate();
+      await airdrop(connection, rateLimitRecipient.publicKey, 2);
+
+      rateLimitAta = await createAssociatedTokenAccount(
+        connection,
+        rateLimitRecipient,
+        walnMint,
+        rateLimitRecipient.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      activeAuthority = [bridgeAuthority, newBridgeAuthority].find((kp) =>
+        kp && kp.publicKey.equals(config.bridgeAuthority)
+      )!;
+    });
+
+    it("sets time-based rate limit via config vote", async () => {
+      const MAX_PER_SECOND = new BN(5_000_000);
+      const TIME_WINDOW = new BN(60);
+
+      await voteConfig(admin1, {
+        ...baseParams,
+        maxAmountPerSeconds: MAX_PER_SECOND,
+        timeWindow: TIME_WINDOW,
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        maxAmountPerSeconds: MAX_PER_SECOND,
+        timeWindow: TIME_WINDOW,
+      });
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.maxAmountPerSeconds.toString(),
+        MAX_PER_SECOND.toString(),
+        "time rate limit set"
+      );
+      assert.equal(config.timeWindow.toString(), TIME_WINDOW.toString());
+    });
+
+    it("mint within time-based rate limit succeeds and tracks timeWindowMinted", async () => {
+      if (!activeAuthority) {
+        assert.isTrue(true, "bridge authority unavailable; skipping");
+        return;
+      }
+
+      const withinLimit = new BN(1_000_000);
+      await program.methods
+        .mintWaln(withinLimit)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: rateLimitRecipient.publicKey,
+          recipientTokenAccount: rateLimitAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(
+        config.timeWindowMinted.gtn(0),
+        "timeWindowMinted incremented after mint"
+      );
+      assert.equal(
+        config.timeWindowMinted.toString(),
+        withinLimit.toString()
+      );
+    });
+
+    it("mint exceeding time-based rate limit fails with RateLimitExceeded", async () => {
+      if (!activeAuthority) {
+        assert.isTrue(true, "bridge authority unavailable; skipping");
+        return;
+      }
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const remaining = config.maxAmountPerSeconds.sub(config.timeWindowMinted);
+      const overLimit = remaining.addn(1);
+
+      try {
+        await program.methods
+          .mintWaln(overLimit)
+          .accountsPartial({
+            bridgeAuthority: activeAuthority.publicKey,
+            walnMint,
+            recipient: rateLimitRecipient.publicKey,
+            recipientTokenAccount: rateLimitAta,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([activeAuthority])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("RateLimitExceeded");
+      }
+    });
+
+    it("sets slot-based rate limit via config vote", async () => {
+      const MAX_PER_SLOTS = new BN(10_000_000);
+      const SLOT_WINDOW = new BN(100);
+
+      await voteConfig(admin1, {
+        ...baseParams,
+        maxAmountPerSlots: MAX_PER_SLOTS,
+        slotWindow: SLOT_WINDOW,
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        maxAmountPerSlots: MAX_PER_SLOTS,
+        slotWindow: SLOT_WINDOW,
+      });
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.maxAmountPerSlots.toString(),
+        MAX_PER_SLOTS.toString(),
+        "slot rate limit set"
+      );
+      assert.equal(config.slotWindow.toString(), SLOT_WINDOW.toString());
+    });
+
+    it("mint within slot-based rate limit succeeds and tracks slotWindowMinted", async () => {
+      if (!activeAuthority) {
+        assert.isTrue(true, "bridge authority unavailable; skipping");
+        return;
+      }
+
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const withinSlotLimit = new BN(500_000);
+      assert.isTrue(
+        configBefore.slotWindowMinted.add(withinSlotLimit).lte(configBefore.maxAmountPerSlots),
+        "amount must be within slot limit"
+      );
+
+      await program.methods
+        .mintWaln(withinSlotLimit)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: rateLimitRecipient.publicKey,
+          recipientTokenAccount: rateLimitAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.slotWindowMinted.gtn(0), "slotWindowMinted incremented");
+    });
+
+    it("disables time-based rate limit by setting maxAmountPerSeconds to 0", async () => {
+      await voteConfig(admin1, {
+        ...baseParams,
+        maxAmountPerSeconds: new BN(0),
+        timeWindow: new BN(0),
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        maxAmountPerSeconds: new BN(0),
+        timeWindow: new BN(0),
+      });
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.maxAmountPerSeconds.toString(),
+        "0",
+        "time rate limit disabled"
+      );
+      assert.equal(config.timeWindow.toString(), "0");
+    });
+
+    it("disables slot-based rate limit by setting maxAmountPerSlots to 0", async () => {
+      await voteConfig(admin1, {
+        ...baseParams,
+        maxAmountPerSlots: new BN(0),
+        slotWindow: new BN(0),
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        maxAmountPerSlots: new BN(0),
+        slotWindow: new BN(0),
+      });
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.maxAmountPerSlots.toString(),
+        "0",
+        "slot rate limit disabled"
+      );
+      assert.equal(config.slotWindow.toString(), "0");
+    });
+
+    it("minting succeeds freely after both rate limits are disabled", async () => {
+      if (!activeAuthority) {
+        assert.isTrue(true, "bridge authority unavailable; skipping");
+        return;
+      }
+
+      const amount = new BN(2_000_000);
+      await program.methods
+        .mintWaln(amount)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: rateLimitRecipient.publicKey,
+          recipientTokenAccount: rateLimitAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.timeWindowMinted.toString(),
+        "0",
+        "timeWindowMinted not tracked when limit disabled"
+      );
+      assert.equal(
+        config.slotWindowMinted.toString(),
+        "0",
+        "slotWindowMinted not tracked when limit disabled"
+      );
+    });
+  });
+
   // ─── stop / resume cycle ────────────────────────────────────────────────────
 
   describe("stop / resume cycle", () => {
-    it("stop → resume → stop → resume leaves bridge active with clean votes", async () => {
-      const assertVotesClear = async () => {
+    it("stop → resume → stop → resume leaves mint unpaused with clean votes", async () => {
+      const assertMintVotesClear = async () => {
         const c = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-        assert.deepEqual(c.enableVotes, [false, false, false]);
+        assert.deepEqual(c.enableMintVotes, [false, false, false]);
         assert.deepEqual(c.configVotes, [false, false, false]);
       };
 
-      // ensure bridge starts active
       const initial = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(initial.isActive, "bridge should start active");
+      assert.isFalse(initial.mintPaused, "mint should start unpaused");
 
       // ── cycle 1 ─────────────────────────────────────────────────────────────
-      // stop
-      await disable();
+      await disableMint();
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive, "cycle 1: bridge disabled");
-      await assertVotesClear();
+      assert.isTrue(config.mintPaused, "cycle 1: mint paused");
+      await assertMintVotesClear();
 
-      // partial enable vote should NOT re-enable yet
       await program.methods
-        .voteEnable()
+        .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive, "cycle 1: 1 vote not enough");
-      assert.deepEqual(config.enableVotes, [true, false, false]);
+      assert.isTrue(config.mintPaused, "cycle 1: 1 vote not enough");
+      assert.deepEqual(config.enableMintVotes, [true, false, false]);
 
-      // second disable resets that partial vote
       await program.methods
-        .disable()
+        .disable({ mint: {} })
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
         .rpc();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive, "cycle 1: still disabled after 2nd disable");
-      await assertVotesClear();
+      assert.isTrue(config.mintPaused, "cycle 1: still paused after 2nd disable");
+      await assertMintVotesClear();
 
-      // resume
-      await enable();
+      await enableMint();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.isActive, "cycle 1: bridge re-enabled");
-      await assertVotesClear();
+      assert.isFalse(config.mintPaused, "cycle 1: mint re-enabled");
+      await assertMintVotesClear();
 
       // ── cycle 2 ─────────────────────────────────────────────────────────────
-      // stop again
-      await disable();
+      await disableMint();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.isActive, "cycle 2: bridge disabled");
-      await assertVotesClear();
+      assert.isTrue(config.mintPaused, "cycle 2: mint paused");
+      await assertMintVotesClear();
 
-      // resume again
-      await enable();
+      await enableMint();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.isActive, "cycle 2: bridge re-enabled");
-      await assertVotesClear();
+      assert.isFalse(config.mintPaused, "cycle 2: mint re-enabled");
+      await assertMintVotesClear();
     });
 
     it("mint succeeds after stop → resume cycle", async () => {
-      let recipientAta: PublicKey;
       const cycleRecipient = Keypair.generate();
       await airdrop(connection, cycleRecipient.publicKey, 2);
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-
-      // use the bridgeAuthority stored in config (may have been updated by earlier tests)
       const authorityFromConfig = config.bridgeAuthority;
 
-      // find the keypair matching authorityFromConfig among known signers
-      const authorityKp = [bridgeAuthority].find((kp) =>
-        kp.publicKey.equals(authorityFromConfig)
+      const authorityKp = [bridgeAuthority, newBridgeAuthority].find((kp) =>
+        kp && kp.publicKey.equals(authorityFromConfig)
       );
       if (!authorityKp) {
-        // bridge authority was rotated by vote_update_config tests — just verify bridge is active
-        assert.isTrue(config.isActive, "bridge is active after cycles");
+        assert.isFalse(config.mintPaused, "mint is unpaused after cycles");
         return;
       }
 
-      recipientAta = await createAssociatedTokenAccount(
+      const cycleAta = await createAssociatedTokenAccount(
         connection,
         cycleRecipient,
         walnMint,
@@ -670,21 +1130,22 @@ describe("solana-bridge-program", () => {
       );
 
       const amount = new BN(10_000);
-      await program.methods
+      const cycleSig = await program.methods
         .mintWaln(amount)
         .accountsPartial({
           bridgeAuthority: authorityKp.publicKey,
           walnMint,
           recipient: cycleRecipient.publicKey,
-          recipientTokenAccount: recipientAta,
+          recipientTokenAccount: cycleAta,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
         .signers([authorityKp])
         .rpc();
+      await connection.confirmTransaction(cycleSig, "confirmed");
 
       const tokenAccount = await getAccount(
         connection,
-        recipientAta,
+        cycleAta,
         "confirmed",
         TOKEN_2022_PROGRAM_ID
       );

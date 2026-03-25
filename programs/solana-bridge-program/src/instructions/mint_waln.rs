@@ -4,6 +4,7 @@ use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
 use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED};
 use crate::errors::BridgeError;
+use crate::events::WalnMinted;
 use crate::state::BridgeConfig;
 
 #[derive(Accounts)]
@@ -48,15 +49,49 @@ pub struct MintWaln<'info> {
 pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
     require!(amount > 0, BridgeError::InvalidAmount);
 
-    let config = &ctx.accounts.bridge_config;
+    let config = &mut ctx.accounts.bridge_config;
 
-    require!(config.is_active, BridgeError::BridgeNotActive);
+    require!(!config.mint_paused, BridgeError::MintPaused);
 
-    let now = Clock::get()?.unix_timestamp;
+    let on_chain_supply = ctx.accounts.waln_mint.supply;
+    if on_chain_supply != config.total_minted_waln {
+        return Err(error!(BridgeError::SupplyMismatch));
+    }
+
+    let clock = Clock::get()?;
+    let now = clock.unix_timestamp;
+    let current_slot = clock.slot;
+
     require!(
         now - config.last_balance_update < config.balance_staleness_sec,
         BridgeError::StaleBalance
     );
+
+    if config.max_amount_per_slots > 0 {
+        if current_slot - config.slot_window_start >= config.slot_window {
+            config.slot_window_start = current_slot;
+            config.slot_window_minted = 0;
+        }
+        require!(
+            config.slot_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)? <= config.max_amount_per_slots,
+            BridgeError::RateLimitExceeded
+        );
+    } else {
+        config.slot_window_minted = 0;
+    }
+
+    if config.max_amount_per_seconds > 0 {
+        if now - config.time_window_start >= config.time_window {
+            config.time_window_start = now;
+            config.time_window_minted = 0;
+        }
+        require!(
+            config.time_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)? <= config.max_amount_per_seconds,
+            BridgeError::RateLimitExceeded
+        );
+    } else {
+        config.time_window_minted = 0;
+    }
 
     let new_total = config
         .total_minted_waln
@@ -73,9 +108,16 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
 
     require!(new_total <= max_allowed, BridgeError::ExcessiveDiff);
 
-    ctx.accounts.bridge_config.total_minted_waln = new_total;
+    config.total_minted_waln = new_total;
 
-    let bump = ctx.accounts.bridge_config.mint_authority_bump;
+    if config.max_amount_per_slots > 0 {
+        config.slot_window_minted = config.slot_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)?;
+    }
+    if config.max_amount_per_seconds > 0 {
+        config.time_window_minted = config.time_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)?;
+    }
+
+    let bump = config.mint_authority_bump;
     let seeds: &[&[u8]] = &[MINT_AUTHORITY_SEED, &[bump]];
     let signer_seeds: &[&[&[u8]]] = &[seeds];
 
@@ -86,7 +128,7 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
         &ctx.accounts.mint_authority.key(),
         &[],
         amount,
-    ).map_err(|_| error!(BridgeError::Overflow))?;
+    ).map_err(|_| error!(BridgeError::CpiError))?;
     invoke_signed(
         &ix,
         &[
@@ -96,6 +138,12 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
         ],
         signer_seeds,
     )?;
+
+    emit!(WalnMinted {
+        recipient: ctx.accounts.recipient.key(),
+        amount,
+        total_minted: new_total,
+    });
 
     Ok(())
 }

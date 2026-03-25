@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
     instructions::update_config::UpdateConfigParams,
-    state::BridgeConfig,
+    state::{BridgeConfig, PauseTarget},
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
@@ -21,17 +21,19 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("\n=== Bridge Program State ===\n");
     println!("Program ID:            {}", program_id);
     println!("Bridge Config:         {}", bridge_config_pubkey);
-    println!("Active:                {}", config.is_active);
+    println!("Mint Paused:           {}", config.mint_paused);
+    println!("Burn Paused:           {}", config.burn_paused);
     println!("WALN Mint:             {}", config.waln_mint);
     println!("Bridge Authority:      {}", config.bridge_authority);
 
     println!("\n--- Admins ---");
     for (i, admin) in config.admins.iter().enumerate() {
         println!(
-            "  Admin {}: {} | enable_vote: {} | config_vote: {}",
+            "  Admin {}: {} | enable_mint_vote: {} | enable_burn_vote: {} | config_vote: {}",
             i + 1,
             admin,
-            config.enable_votes[i],
+            config.enable_mint_votes[i],
+            config.enable_burn_votes[i],
             config.config_votes[i],
         );
     }
@@ -58,6 +60,40 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         println!("Last Balance Update:   never");
     } else {
         println!("Last Balance Update:   {} (unix timestamp)", config.last_balance_update);
+    }
+
+    println!("\n--- Rate Limiter ---");
+    if config.max_amount_per_slots > 0 {
+        println!(
+            "Slot-based Limit:      {} ({:.6} WALN) per {} slots",
+            config.max_amount_per_slots,
+            config.max_amount_per_slots as f64 / 1e9,
+            config.slot_window,
+        );
+        println!(
+            "  Current Window:      minted {} of {} (window start slot: {})",
+            config.slot_window_minted,
+            config.max_amount_per_slots,
+            config.slot_window_start,
+        );
+    } else {
+        println!("Slot-based Limit:      disabled");
+    }
+    if config.max_amount_per_seconds > 0 {
+        println!(
+            "Time-based Limit:      {} ({:.6} WALN) per {} seconds",
+            config.max_amount_per_seconds,
+            config.max_amount_per_seconds as f64 / 1e9,
+            config.time_window,
+        );
+        println!(
+            "  Current Window:      minted {} of {} (window start: {} unix)",
+            config.time_window_minted,
+            config.max_amount_per_seconds,
+            config.time_window_start,
+        );
+    } else {
+        println!("Time-based Limit:      disabled");
     }
 
     if config.pending_config_hash != [0u8; 32] {
@@ -117,11 +153,15 @@ pub fn handle_initialize(
     Ok(())
 }
 
-pub fn handle_disable(program: &Program<Arc<Keypair>>) -> Result<()> {
+pub fn handle_disable(program: &Program<Arc<Keypair>>, target: PauseTarget) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
 
-    println!("Disabling bridge...");
+    let target_str = match target {
+        PauseTarget::Mint => "mint",
+        PauseTarget::Burn => "burn",
+    };
+    println!("Pausing {} ...", target_str);
 
     let tx = program
         .request()
@@ -129,18 +169,22 @@ pub fn handle_disable(program: &Program<Arc<Keypair>>) -> Result<()> {
             admin: program.payer(),
             bridge_config,
         })
-        .args(solana_bridge_program::instruction::Disable {})
+        .args(solana_bridge_program::instruction::Disable { target })
         .send()?;
 
     println!("Transaction successful: {}", tx);
     Ok(())
 }
 
-pub fn handle_vote_enable(program: &Program<Arc<Keypair>>) -> Result<()> {
+pub fn handle_vote_enable(program: &Program<Arc<Keypair>>, target: PauseTarget) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
 
-    println!("Voting to enable bridge...");
+    let target_str = match target {
+        PauseTarget::Mint => "mint",
+        PauseTarget::Burn => "burn",
+    };
+    println!("Voting to unpause {} ...", target_str);
 
     let tx = program
         .request()
@@ -148,7 +192,7 @@ pub fn handle_vote_enable(program: &Program<Arc<Keypair>>) -> Result<()> {
             admin: program.payer(),
             bridge_config,
         })
-        .args(solana_bridge_program::instruction::VoteEnable {})
+        .args(solana_bridge_program::instruction::VoteEnable { target })
         .send()?;
 
     println!("Transaction successful: {}", tx);
@@ -188,6 +232,10 @@ pub fn handle_vote_update_config(
     enable_threshold: Option<u8>,
     bridge_authority: Option<Pubkey>,
     new_admins: Option<[Pubkey; NUM_ADMINS]>,
+    max_amount_per_slots: Option<u64>,
+    slot_window: Option<u64>,
+    max_amount_per_seconds: Option<u64>,
+    time_window: Option<i64>,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -210,6 +258,18 @@ pub fn handle_vote_update_config(
             println!("  new admin {}:          {}", i + 1, admin);
         }
     }
+    if let Some(v) = max_amount_per_slots {
+        println!("  max_amount_per_slots: {} ({:.6} WALN)", v, v as f64 / 1e9);
+    }
+    if let Some(v) = slot_window {
+        println!("  slot_window:          {} slots", v);
+    }
+    if let Some(v) = max_amount_per_seconds {
+        println!("  max_amount_per_seconds: {} ({:.6} WALN)", v, v as f64 / 1e9);
+    }
+    if let Some(v) = time_window {
+        println!("  time_window:          {} seconds", v);
+    }
 
     let params = UpdateConfigParams {
         max_diff_bps,
@@ -217,6 +277,10 @@ pub fn handle_vote_update_config(
         enable_threshold,
         bridge_authority,
         admins: new_admins,
+        max_amount_per_slots,
+        slot_window,
+        max_amount_per_seconds,
+        time_window,
     };
 
     let tx = program
