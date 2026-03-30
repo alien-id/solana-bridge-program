@@ -5,6 +5,7 @@ pub mod errors;
 pub mod events;
 pub mod state;
 pub mod instructions;
+pub mod utils;
 
 use instructions::*;
 
@@ -38,7 +39,7 @@ pub mod solana_bridge_program {
         update_config::handler(ctx, params)
     }
 
-    pub fn bridge(ctx: Context<Bridge>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
+    pub fn bridge<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
         bridge::handler(ctx, amount, alien_address)
     }
 

@@ -56,4 +56,8 @@ pub enum BridgeError {
     NotVoted,
     #[msg("Target is already paused")]
     AlreadyPaused,
+    #[msg("Invalid transfer hook accounts")]
+    InvalidHookAccounts,
+    #[msg("Invalid number of transfer hook accounts: expected 8")]
+    InvalidHookAccountsCount,
 }

@@ -12,6 +12,7 @@ import {
   closeAccount,
 } from "@solana/spl-token";
 import { assert, expect } from "chai";
+import { buildHookAccounts } from "../sdk/utils";
 
 const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
@@ -1425,6 +1426,7 @@ describe("solana-bridge-program", () => {
         .signers([admin1])
         .rpc();
 
+      const hookAccountsBurnPaused = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(BRIDGE_AMOUNT, alienAddress)
@@ -1433,6 +1435,7 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
+          .remainingAccounts(hookAccountsBurnPaused)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1453,6 +1456,7 @@ describe("solana-bridge-program", () => {
     });
 
     it("fails with amount = 0 (InvalidAmount)", async () => {
+      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(new BN(0), alienAddress)
@@ -1461,6 +1465,7 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
+          .remainingAccounts(hookAccounts)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1476,6 +1481,7 @@ describe("solana-bridge-program", () => {
         assert.isTrue(true, "minBridgeAmount is already 1; skip sub-1 test");
         return;
       }
+      const hookAccountsTooSmall = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(tooSmall, alienAddress)
@@ -1484,6 +1490,7 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
+          .remainingAccounts(hookAccountsTooSmall)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1493,6 +1500,7 @@ describe("solana-bridge-program", () => {
     });
 
     it("fails with all-zero alien_address (InvalidPubkey)", async () => {
+      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32, 0)))
@@ -1501,6 +1509,7 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
+          .remainingAccounts(hookAccounts)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1525,6 +1534,7 @@ describe("solana-bridge-program", () => {
         ).amount;
       } catch {}
 
+      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       const sig = await program.methods
         .bridge(BRIDGE_AMOUNT, alienAddress)
         .accountsPartial({
@@ -1532,6 +1542,7 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccounts)
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
@@ -1572,6 +1583,7 @@ describe("solana-bridge-program", () => {
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const idBefore = configBefore.nextOrderId;
 
+      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       const sig1 = await program.methods
         .bridge(BRIDGE_AMOUNT, alienAddress)
         .accountsPartial({
@@ -1579,6 +1591,7 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccounts)
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig1, "confirmed");
@@ -1590,6 +1603,7 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccounts)
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig2, "confirmed");
@@ -1655,6 +1669,7 @@ describe("solana-bridge-program", () => {
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       orderId = configBefore.nextOrderId;
 
+      const hookAccountsExecute = await buildHookAccounts(connection, executeUser.publicKey, walnMint);
       await program.methods
         .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xcd)))
         .accountsPartial({
@@ -1662,6 +1677,7 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsExecute)
         .signers([executeUser])
         .rpc();
     });
@@ -1847,6 +1863,7 @@ describe("solana-bridge-program", () => {
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       orderId = configBefore.nextOrderId;
 
+      const hookAccountsCancel = await buildHookAccounts(connection, cancelUser.publicKey, walnMint);
       await program.methods
         .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xef)))
         .accountsPartial({
@@ -1854,11 +1871,13 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsCancel)
         .signers([cancelUser])
         .rpc();
 
       ataLivenessOrderId = orderId.addn(1);
 
+      const hookAccountsAta = await buildHookAccounts(connection, ataLivenessUser.publicKey, walnMint);
       await program.methods
         .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xef)))
         .accountsPartial({
@@ -1866,6 +1885,7 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsAta)
         .signers([ataLivenessUser])
         .rpc();
     });
@@ -1937,7 +1957,7 @@ describe("solana-bridge-program", () => {
       ).amount;
       assert.equal(ataBalBefore.toString(), "0", "ataLivenessUser bridged all tokens; ATA must be empty");
 
-      await closeAccount(
+      const closeSig = await closeAccount(
         connection,
         ataLivenessUser,
         ataLivenessUserAta,
@@ -1947,6 +1967,7 @@ describe("solana-bridge-program", () => {
         undefined,
         TOKEN_2022_PROGRAM_ID
       );
+      await connection.confirmTransaction(closeSig, "confirmed");
 
       let ataExists = true;
       try {
@@ -2017,6 +2038,7 @@ describe("solana-bridge-program", () => {
       const configBeforeBridge = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const tbOrderId = configBeforeBridge.nextOrderId;
 
+      const hookAccountsTb = await buildHookAccounts(connection, tbUser.publicKey, walnMint);
       await program.methods
         .bridge(tbAmount, Array.from(Buffer.alloc(32).fill(0xaa)))
         .accountsPartial({
@@ -2024,6 +2046,7 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsTb)
         .signers([tbUser])
         .rpc();
 

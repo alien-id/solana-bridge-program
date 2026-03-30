@@ -1,11 +1,14 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::instruction::AccountMeta;
+use anchor_lang::solana_program::program::invoke;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{Mint, TokenAccount, transfer_checked, TransferChecked};
+use anchor_spl::token_interface::{Mint, TokenAccount};
 use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, ORDER_SEED};
 use crate::errors::BridgeError;
 use crate::events::BridgeOrderCreated;
 use crate::state::{BridgeConfig, BridgeOrder};
+use crate::utils::{get_hook_program_id, validate_hook_accounts, build_transfer_checked_ix};
 
 #[derive(Accounts)]
 #[instruction(amount: u64, alien_address: [u8; 32])]
@@ -64,7 +67,7 @@ pub struct Bridge<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<Bridge>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
     require!(amount > 0, BridgeError::InvalidAmount);
     require!(alien_address != [0u8; 32], BridgeError::InvalidPubkey);
 
@@ -82,14 +85,50 @@ pub fn handler(ctx: Context<Bridge>, amount: u64, alien_address: [u8; 32]) -> Re
     order.amount = amount;
     order.alien_address = alien_address;
 
-    let cpi_accounts = TransferChecked {
-        from: ctx.accounts.user_token_account.to_account_info(),
-        mint: ctx.accounts.waln_mint.to_account_info(),
-        to: ctx.accounts.vault.to_account_info(),
-        authority: ctx.accounts.user.to_account_info(),
-    };
-    let cpi_ctx = CpiContext::new(ctx.accounts.token_program.to_account_info(), cpi_accounts);
-    transfer_checked(cpi_ctx, amount, ctx.accounts.waln_mint.decimals)?;
+    let hook_offset: usize;
+    if let Ok(hook_program_id) = get_hook_program_id(&ctx.accounts.waln_mint.to_account_info()) {
+        validate_hook_accounts(
+            &ctx.remaining_accounts[..8],
+            &ctx.accounts.waln_mint.key(),
+            &ctx.accounts.user.key(),
+            &hook_program_id,
+        )?;
+        hook_offset = 8;
+    } else {
+        hook_offset = 0;
+    }
+
+    let hook_accounts = &ctx.remaining_accounts[..hook_offset];
+
+    let mut ix = build_transfer_checked_ix(
+        &ctx.accounts.token_program.key(),
+        &ctx.accounts.user_token_account.key(),
+        &ctx.accounts.waln_mint.key(),
+        &ctx.accounts.vault.key(),
+        &ctx.accounts.user.key(),
+        amount,
+        ctx.accounts.waln_mint.decimals,
+    )?;
+
+    for acc in hook_accounts.iter() {
+        ix.accounts.push(AccountMeta {
+            pubkey: acc.key(),
+            is_signer: acc.is_signer,
+            is_writable: acc.is_writable,
+        });
+    }
+
+    let mut account_infos = vec![
+        ctx.accounts.user_token_account.to_account_info(),
+        ctx.accounts.waln_mint.to_account_info(),
+        ctx.accounts.vault.to_account_info(),
+        ctx.accounts.user.to_account_info(),
+    ];
+    for acc in hook_accounts.iter() {
+        account_infos.push(acc.clone());
+    }
+
+    invoke(&ix, &account_infos)?;
 
     emit!(BridgeOrderCreated {
         order_id,
