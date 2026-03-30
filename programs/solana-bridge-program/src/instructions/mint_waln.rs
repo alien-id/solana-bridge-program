@@ -2,9 +2,9 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED};
+use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::WalnMinted;
+use crate::events::{WalnMinted, SupplyMismatchPaused};
 use crate::state::BridgeConfig;
 
 #[derive(Accounts)]
@@ -54,7 +54,13 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
     require!(!config.mint_paused, BridgeError::MintPaused);
 
     let on_chain_supply = ctx.accounts.waln_mint.supply;
-    if on_chain_supply != config.total_minted_waln {
+    let expected_supply = config.total_minted_waln
+        .checked_sub(config.total_burned)
+        .ok_or(BridgeError::Overflow)?;
+    if on_chain_supply != expected_supply {
+        config.mint_paused = true;
+        config.enable_mint_votes = [false; NUM_ADMINS];
+        emit!(SupplyMismatchPaused { on_chain_supply, expected_supply });
         return Err(error!(BridgeError::SupplyMismatch));
     }
 
@@ -98,6 +104,10 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
         .checked_add(amount)
         .ok_or(BridgeError::Overflow)?;
 
+    let new_net_supply = new_total
+        .checked_sub(config.total_burned)
+        .ok_or(BridgeError::Overflow)?;
+
     let max_allowed_u128 = (config.locked_aln_balance as u128)
         .checked_mul((10000u128).checked_add(config.max_diff_bps as u128).ok_or(BridgeError::Overflow)?)
         .ok_or(BridgeError::Overflow)?
@@ -106,7 +116,7 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
 
     let max_allowed = u64::try_from(max_allowed_u128).map_err(|_| error!(BridgeError::SafeCastOverflow))?;
 
-    require!(new_total <= max_allowed, BridgeError::ExcessiveDiff);
+    require!(new_net_supply <= max_allowed, BridgeError::ExcessiveDiff);
 
     config.total_minted_waln = new_total;
 

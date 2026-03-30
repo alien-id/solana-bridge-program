@@ -30,7 +30,11 @@ pub fn handler(ctx: Context<UpdateLockedBalance>, new_balance: u64) -> Result<()
 
     let max_allowed = u64::try_from(max_allowed_u128).map_err(|_| error!(BridgeError::SafeCastOverflow))?;
 
-    if config.total_minted_waln > max_allowed {
+    let net_supply = config.total_minted_waln
+        .checked_sub(config.total_burned)
+        .ok_or(BridgeError::Overflow)?;
+
+    if net_supply > max_allowed {
         config.mint_paused = true;
         config.enable_mint_votes = [false; NUM_ADMINS];
     }

@@ -37,4 +37,20 @@ pub mod solana_bridge_program {
     pub fn vote_update_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {
         update_config::handler(ctx, params)
     }
+
+    pub fn bridge(ctx: Context<Bridge>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
+        bridge::handler(ctx, amount, alien_address)
+    }
+
+    pub fn execute_order(ctx: Context<ExecuteOrder>, order_id: u64) -> Result<()> {
+        execute_order::handler(ctx, order_id)
+    }
+
+    pub fn cancel_order(ctx: Context<CancelOrder>, order_id: u64) -> Result<()> {
+        cancel_order::handler(ctx, order_id)
+    }
+
+    pub fn revoke_config_vote(ctx: Context<RevokeConfigVote>) -> Result<()> {
+        revoke_config_vote::handler(ctx)
+    }
 }

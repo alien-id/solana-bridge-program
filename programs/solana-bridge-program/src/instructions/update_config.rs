@@ -15,6 +15,7 @@ pub struct UpdateConfigParams {
     pub slot_window: Option<u64>,
     pub max_amount_per_seconds: Option<u64>,
     pub time_window: Option<i64>,
+    pub min_bridge_amount: Option<u64>,
 }
 
 #[derive(Accounts)]
@@ -55,7 +56,7 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
     }
     if let Some(threshold) = params.enable_threshold {
         require!(
-            threshold >= 1 && threshold <= NUM_ADMINS as u8,
+            threshold >= 2 && threshold <= NUM_ADMINS as u8,
             BridgeError::InvalidThreshold
         );
     }
@@ -124,6 +125,10 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
             config.time_window = time_window;
             config.time_window_start = 0;
             config.time_window_minted = 0;
+        }
+
+        if let Some(min_bridge_amount) = params.min_bridge_amount {
+            config.min_bridge_amount = min_bridge_amount;
         }
 
         if config.max_amount_per_slots > 0 {

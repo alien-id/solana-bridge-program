@@ -21,12 +21,15 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 
 ### Commands
 - `info` — print bridge config state, balances, admin votes, rate limiter config, and pending config hash
-- `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --max-diff-bps <BPS> --balance-staleness-sec <SECONDS>` — initialize the bridge program (deployer signs)
+- `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --max-diff-bps <BPS> --balance-staleness-sec <SECONDS> --min-bridge-amount <AMOUNT>` — initialize the bridge program (deployer signs)
 - `disable --target <mint|burn>` — pause mint or burn independently; clears all pending enable votes for that target (any admin)
 - `vote-enable --target <mint|burn>` — cast a vote to unpause mint or burn; activates when threshold is reached (any admin)
 - `update-locked-balance <NEW_BALANCE>` — update the locked ALN balance (bridge authority signs)
-- `vote-update-config [--max-diff-bps <BPS>] [--balance-staleness-sec <SECONDS>] [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--new-admin1 <PUBKEY> --new-admin2 <PUBKEY> --new-admin3 <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>]` — cast a vote to update config params; applies when threshold is reached (any admin; all three `--new-admin` flags must be provided together)
+- `vote-update-config [--max-diff-bps <BPS>] [--balance-staleness-sec <SECONDS>] [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--new-admin1 <PUBKEY> --new-admin2 <PUBKEY> --new-admin3 <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>]` — cast a vote to update config params; applies when threshold is reached (any admin; all three `--new-admin` flags must be provided together)
 - `mint-waln <RECIPIENT_PUBKEY> <AMOUNT>` — mint WALN tokens to the recipient's associated token account (bridge authority signs)
+- `execute-order <ORDER_ID>` — execute (burn) a pending bridge order; fetches order on-chain to resolve sender automatically (bridge authority signs)
+- `cancel-order <ORDER_ID>` — cancel a pending bridge order and return tokens to the original sender (bridge authority signs)
+- `revoke-config-vote` — revoke the caller's own pending `vote-update-config` vote; resets the pending config hash if no votes remain (any admin)
 
 ### Rate Limiter Parameters (via `vote-update-config`)
 | Flag | Description |
@@ -35,14 +38,15 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 | `--slot-window <SLOTS>` | Number of Solana slots for the slot-based rate limit window. Required when `--max-amount-per-slots` > 0. |
 | `--max-amount-per-seconds <AMOUNT>` | Max lamports of wALN mintable within `--time-window` seconds. `0` = disabled. |
 | `--time-window <SECONDS>` | Duration in seconds for the time-based rate limit window. Required when `--max-amount-per-seconds` > 0. |
+| `--min-bridge-amount <AMOUNT>` | Minimum lamports of wALN required per bridge (burn) order. |
 
-Both limits can be active simultaneously. Either can be disabled independently by setting its max to `0`.
+Both rate limits can be active simultaneously. Either can be disabled independently by setting its max to `0`.
 
 ## Examples
 - Show state on devnet:
   - `admin-cli info`
 - Initialize the bridge:
-  - `admin-cli initialize --waln-mint <WALN_MINT> --admin1 <PUBKEY1> --admin2 <PUBKEY2> --admin3 <PUBKEY3> --enable-threshold 2 --bridge-authority <BRIDGE_AUTH> --max-diff-bps 500 --balance-staleness-sec 3600`
+  - `admin-cli initialize --waln-mint <WALN_MINT> --admin1 <PUBKEY1> --admin2 <PUBKEY2> --admin3 <PUBKEY3> --enable-threshold 2 --bridge-authority <BRIDGE_AUTH> --max-diff-bps 500 --balance-staleness-sec 3600 --min-bridge-amount 1000000000`
 - Pause minting (any admin):
   - `admin-cli disable --target mint`
 - Pause burning (any admin):
@@ -65,6 +69,14 @@ Both limits can be active simultaneously. Either can be disabled independently b
   - `admin-cli vote-update-config --max-amount-per-slots 0 --slot-window 0`
 - Mint WALN to a recipient (bridge authority):
   - `admin-cli --keypair ~/.config/solana/bridge-authority.json mint-waln <RECIPIENT_PUBKEY> 1000000000`
+- Execute a pending bridge order (bridge authority):
+  - `admin-cli --keypair ~/.config/solana/bridge-authority.json execute-order 42`
+- Cancel a pending bridge order (bridge authority):
+  - `admin-cli --keypair ~/.config/solana/bridge-authority.json cancel-order 42`
+- Revoke your own config vote (any admin):
+  - `admin-cli revoke-config-vote`
+- Update minimum bridge amount via vote:
+  - `admin-cli vote-update-config --min-bridge-amount 5000000000`
 - Run on mainnet with custom keypair:
   - `admin-cli --cluster mainnet --keypair ~/.config/solana/admin.json info`
 - Use a base58 keypair string from file:

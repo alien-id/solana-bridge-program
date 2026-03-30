@@ -1,11 +1,11 @@
-use crate::utils::{get_bridge_config_address, get_mint_authority_address};
+use crate::utils::{get_bridge_config_address, get_mint_authority_address, get_order_address};
 use anchor_client::{solana_sdk::pubkey::Pubkey, Program};
 use anchor_lang::solana_program::system_program;
 use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
     instructions::update_config::UpdateConfigParams,
-    state::{BridgeConfig, PauseTarget},
+    state::{BridgeConfig, BridgeOrder, PauseTarget},
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
@@ -113,6 +113,7 @@ pub fn handle_initialize(
     bridge_authority: Pubkey,
     max_diff_bps: u16,
     balance_staleness_sec: i64,
+    min_bridge_amount: u64,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -127,6 +128,11 @@ pub fn handle_initialize(
     println!("  Bridge Authority:     {}", bridge_authority);
     println!("  Max Diff BPS:         {} ({:.2}%)", max_diff_bps, max_diff_bps as f64 / 100.0);
     println!("  Balance Staleness:    {} seconds", balance_staleness_sec);
+    println!(
+        "  Min Bridge Amount:    {} ({:.6} WALN)",
+        min_bridge_amount,
+        min_bridge_amount as f64 / 1e9
+    );
 
     let tx = program
         .request()
@@ -145,6 +151,7 @@ pub fn handle_initialize(
                 bridge_authority,
                 max_diff_bps,
                 balance_staleness_sec,
+                min_bridge_amount,
             },
         })
         .send()?;
@@ -236,6 +243,7 @@ pub fn handle_vote_update_config(
     slot_window: Option<u64>,
     max_amount_per_seconds: Option<u64>,
     time_window: Option<i64>,
+    min_bridge_amount: Option<u64>,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -270,6 +278,9 @@ pub fn handle_vote_update_config(
     if let Some(v) = time_window {
         println!("  time_window:          {} seconds", v);
     }
+    if let Some(v) = min_bridge_amount {
+        println!("  min_bridge_amount:    {} ({:.6} WALN)", v, v as f64 / 1e9);
+    }
 
     let params = UpdateConfigParams {
         max_diff_bps,
@@ -281,6 +292,7 @@ pub fn handle_vote_update_config(
         slot_window,
         max_amount_per_seconds,
         time_window,
+        min_bridge_amount,
     };
 
     let tx = program
@@ -338,6 +350,136 @@ pub fn handle_mint_waln(
             token_program: anchor_spl::token_2022::ID,
         })
         .args(solana_bridge_program::instruction::MintWaln { amount })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_execute_order(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
+    let (mint_authority, _) = get_mint_authority_address(&program_id);
+    let (order_pubkey, _) = get_order_address(&program_id, order_id);
+
+    let config: BridgeConfig = program
+        .account::<BridgeConfig>(bridge_config_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
+
+    let order: BridgeOrder = program
+        .account::<BridgeOrder>(order_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch order {}: {}", order_id, e))?;
+
+    let waln_mint = config.waln_mint;
+    let sender = order.sender;
+
+    let vault = anchor_spl::associated_token::get_associated_token_address_with_program_id(
+        &mint_authority,
+        &waln_mint,
+        &anchor_spl::token_2022::ID,
+    );
+
+    println!("Executing order {}...", order_id);
+    println!("  Sender:               {}", sender);
+    println!(
+        "  Amount:               {} ({:.6} WALN)",
+        order.amount,
+        order.amount as f64 / 1e9
+    );
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::ExecuteOrder {
+            bridge_authority: program.payer(),
+            bridge_config: bridge_config_pubkey,
+            waln_mint,
+            order: order_pubkey,
+            vault,
+            mint_authority,
+            sender,
+            token_program: anchor_spl::token_2022::ID,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::ExecuteOrder { order_id })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_cancel_order(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
+    let (mint_authority, _) = get_mint_authority_address(&program_id);
+    let (order_pubkey, _) = get_order_address(&program_id, order_id);
+
+    let config: BridgeConfig = program
+        .account::<BridgeConfig>(bridge_config_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
+
+    let order: BridgeOrder = program
+        .account::<BridgeOrder>(order_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch order {}: {}", order_id, e))?;
+
+    let waln_mint = config.waln_mint;
+    let sender = order.sender;
+
+    let vault = anchor_spl::associated_token::get_associated_token_address_with_program_id(
+        &mint_authority,
+        &waln_mint,
+        &anchor_spl::token_2022::ID,
+    );
+
+    let sender_token_account =
+        anchor_spl::associated_token::get_associated_token_address_with_program_id(
+            &sender,
+            &waln_mint,
+            &anchor_spl::token_2022::ID,
+        );
+
+    println!("Cancelling order {}...", order_id);
+    println!("  Sender:               {}", sender);
+    println!(
+        "  Amount:               {} ({:.6} WALN)",
+        order.amount,
+        order.amount as f64 / 1e9
+    );
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::CancelOrder {
+            bridge_authority: program.payer(),
+            bridge_config: bridge_config_pubkey,
+            waln_mint,
+            order: order_pubkey,
+            vault,
+            mint_authority,
+            sender,
+            sender_token_account,
+            token_program: anchor_spl::token_2022::ID,
+            associated_token_program: anchor_spl::associated_token::ID,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::CancelOrder { order_id })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_revoke_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Revoking config vote...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::RevokeConfigVote {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::RevokeConfigVote {})
         .send()?;
 
     println!("Transaction successful: {}", tx);

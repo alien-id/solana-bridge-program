@@ -48,4 +48,12 @@ pub enum BridgeError {
     MaxDiffBpsTooHigh,
     #[msg("Target is not currently paused")]
     NotPaused,
+    #[msg("Amount is below the minimum bridge amount")]
+    AmountBelowMinimum,
+    #[msg("Order ID does not match the order account")]
+    InvalidOrderId,
+    #[msg("Admin has not voted on the pending config")]
+    NotVoted,
+    #[msg("Target is already paused")]
+    AlreadyPaused,
 }

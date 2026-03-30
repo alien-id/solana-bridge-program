@@ -13,6 +13,7 @@ pub struct InitializeParams {
     pub bridge_authority: Pubkey,
     pub max_diff_bps: u16,
     pub balance_staleness_sec: i64,
+    pub min_bridge_amount: u64,
 }
 
 #[derive(Accounts)]
@@ -62,6 +63,11 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     );
 
     require!(
+        params.min_bridge_amount > 0,
+        BridgeError::InvalidParam
+    );
+
+    require!(
         params.max_diff_bps <= MAX_DIFF_BPS_CAP,
         BridgeError::MaxDiffBpsTooHigh
     );
@@ -105,6 +111,9 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.slot_window_minted = 0;
     config.time_window_start = 0;
     config.time_window_minted = 0;
+    config.total_burned = 0;
+    config.next_order_id = 0;
+    config.min_bridge_amount = params.min_bridge_amount;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(

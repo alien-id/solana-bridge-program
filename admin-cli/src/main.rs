@@ -1,6 +1,7 @@
 use admin_cli::handlers::{
-    handle_disable, handle_info, handle_initialize, handle_mint_waln,
-    handle_update_locked_balance, handle_vote_enable, handle_vote_update_config,
+    handle_cancel_order, handle_disable, handle_execute_order, handle_info, handle_initialize,
+    handle_mint_waln, handle_revoke_config_vote, handle_update_locked_balance, handle_vote_enable,
+    handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -55,6 +56,8 @@ enum Commands {
         max_diff_bps: u16,
         #[arg(long)]
         balance_staleness_sec: i64,
+        #[arg(long)]
+        min_bridge_amount: u64,
     },
     Disable {
         #[arg(long, value_parser = parse_pause_target)]
@@ -90,11 +93,20 @@ enum Commands {
         max_amount_per_seconds: Option<u64>,
         #[arg(long)]
         time_window: Option<i64>,
+        #[arg(long)]
+        min_bridge_amount: Option<u64>,
     },
     MintWaln {
         recipient: String,
         amount: u64,
     },
+    ExecuteOrder {
+        order_id: u64,
+    },
+    CancelOrder {
+        order_id: u64,
+    },
+    RevokeConfigVote,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -171,6 +183,7 @@ fn main() -> Result<()> {
             bridge_authority,
             max_diff_bps,
             balance_staleness_sec,
+            min_bridge_amount,
         } => {
             let waln_mint = waln_mint
                 .parse::<Pubkey>()
@@ -195,6 +208,7 @@ fn main() -> Result<()> {
                 bridge_authority,
                 max_diff_bps,
                 balance_staleness_sec,
+                min_bridge_amount,
             )?
         }
         Commands::Disable { target } => handle_disable(&program, target)?,
@@ -214,6 +228,7 @@ fn main() -> Result<()> {
             slot_window,
             max_amount_per_seconds,
             time_window,
+            min_bridge_amount,
         } => {
             let bridge_authority = bridge_authority
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
@@ -241,6 +256,7 @@ fn main() -> Result<()> {
                 slot_window,
                 max_amount_per_seconds,
                 time_window,
+                min_bridge_amount,
             )?
         }
         Commands::MintWaln { recipient, amount } => {
@@ -249,6 +265,9 @@ fn main() -> Result<()> {
                 .map_err(|e| anyhow!("Invalid recipient: {}", e))?;
             handle_mint_waln(&program, recipient, amount)?
         }
+        Commands::ExecuteOrder { order_id } => handle_execute_order(&program, order_id)?,
+        Commands::CancelOrder { order_id } => handle_cancel_order(&program, order_id)?,
+        Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
     }
 
     Ok(())

@@ -8,11 +8,16 @@ import {
   createAssociatedTokenAccount,
   getMint,
   getAccount,
+  getAssociatedTokenAddressSync,
+  closeAccount,
 } from "@solana/spl-token";
 import { assert, expect } from "chai";
 
 const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
+const ORDER_SEED = Buffer.from("order");
+
+const MIN_BRIDGE_AMOUNT = new BN(1_000);
 
 async function airdrop(
   connection: anchor.web3.Connection,
@@ -80,8 +85,6 @@ describe("solana-bridge-program", () => {
     );
   });
 
-  // ─── helpers ────────────────────────────────────────────────────────────────
-
   async function enableMint() {
     await program.methods
       .voteEnable({ mint: {} })
@@ -114,8 +117,6 @@ describe("solana-bridge-program", () => {
       .rpc();
   }
 
-  // ─── initialize ─────────────────────────────────────────────────────────────
-
   describe("initialize", () => {
     it("creates BridgeConfig with both pause flags false and rate limiter defaults zeroed", async () => {
       const txSig = await program.methods
@@ -125,6 +126,7 @@ describe("solana-bridge-program", () => {
           bridgeAuthority: bridgeAuthority.publicKey,
           maxDiffBps: MAX_DIFF_BPS,
           balanceStalenessSec: BALANCE_STALENESS_SEC,
+          minBridgeAmount: MIN_BRIDGE_AMOUNT,
         })
         .accountsPartial({
           deployer: deployer.publicKey,
@@ -149,6 +151,9 @@ describe("solana-bridge-program", () => {
       assert.equal(config.timeWindow.toString(), "0");
       assert.equal(config.slotWindowMinted.toString(), "0");
       assert.equal(config.timeWindowMinted.toString(), "0");
+      assert.isTrue(config.minBridgeAmount.eq(MIN_BRIDGE_AMOUNT), "min_bridge_amount initialized correctly");
+      assert.equal(config.nextOrderId.toString(), "0", "next_order_id starts at 0");
+      assert.equal(config.totalBurned.toString(), "0", "total_burned starts at 0");
 
       const mintInfo = await getMint(
         connection,
@@ -175,6 +180,7 @@ describe("solana-bridge-program", () => {
             bridgeAuthority: bridgeAuthority.publicKey,
             maxDiffBps: MAX_DIFF_BPS,
             balanceStalenessSec: BALANCE_STALENESS_SEC,
+            minBridgeAmount: MIN_BRIDGE_AMOUNT,
           })
           .accountsPartial({
             deployer: deployer.publicKey,
@@ -189,8 +195,6 @@ describe("solana-bridge-program", () => {
       }
     });
   });
-
-  // ─── disable ────────────────────────────────────────────────────────────────
 
   describe("disable", () => {
     it("fails for a non-admin signer", async () => {
@@ -233,8 +237,6 @@ describe("solana-bridge-program", () => {
       assert.deepEqual(config.enableBurnVotes, [false, false, false]);
     });
   });
-
-  // ─── vote_enable ────────────────────────────────────────────────────────────
 
   describe("vote_enable", () => {
     it("1 mint vote is not enough to reach threshold=2", async () => {
@@ -328,9 +330,23 @@ describe("solana-bridge-program", () => {
 
       await enableMint();
     });
-  });
 
-  // ─── update_locked_balance ──────────────────────────────────────────────────
+    it("NotPaused — vote to enable mint when already enabled", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.mintPaused, "pre-condition: mint must be unpaused");
+
+      try {
+        await program.methods
+          .voteEnable({ mint: {} })
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotPaused");
+      }
+    });
+  });
 
   describe("update_locked_balance", () => {
     it("fails for a non-bridge-authority signer", async () => {
@@ -358,8 +374,6 @@ describe("solana-bridge-program", () => {
       assert.isTrue(config.lastBalanceUpdate.gtn(0));
     });
   });
-
-  // ─── mint_waln ──────────────────────────────────────────────────────────────
 
   describe("mint_waln", () => {
     let recipientAta: PublicKey;
@@ -417,6 +431,25 @@ describe("solana-bridge-program", () => {
       }
     });
 
+    it("InvalidAmount — amount=0 is rejected", async () => {
+      try {
+        await program.methods
+          .mintWaln(new BN(0))
+          .accountsPartial({
+            bridgeAuthority: bridgeAuthority.publicKey,
+            walnMint,
+            recipient: recipient.publicKey,
+            recipientTokenAccount: recipientAta,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([bridgeAuthority])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidAmount");
+      }
+    });
+
     it("fails when amount would exceed locked_balance * (1 + max_diff_bps/10000)", async () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const overAmount = config.lockedAlnBalance
@@ -453,6 +486,7 @@ describe("solana-bridge-program", () => {
         slotWindow: null,
         maxAmountPerSeconds: null,
         timeWindow: null,
+        minBridgeAmount: null,
       };
       try {
         await voteConfig(admin1, { ...noArgs, balanceStalenessSec: new BN(0) });
@@ -543,8 +577,6 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  // ─── update_locked_balance auto-stop ────────────────────────────────────────
-
   describe("update_locked_balance auto-stop", () => {
     it("auto-pauses mint when total_minted_waln exceeds threshold, burn unaffected", async () => {
       await program.methods
@@ -573,8 +605,6 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  // ─── vote_update_config ─────────────────────────────────────────────────────
-
   describe("vote_update_config", () => {
     const baseParams = {
       maxDiffBps: null,
@@ -586,6 +616,7 @@ describe("solana-bridge-program", () => {
       slotWindow: null,
       maxAmountPerSeconds: null,
       timeWindow: null,
+      minBridgeAmount: null,
     };
 
     before(async () => {
@@ -667,9 +698,163 @@ describe("solana-bridge-program", () => {
         expect(e.error?.errorCode?.code).to.equal("DuplicateAdmin");
       }
     });
+
+    it("ConfigParamsMismatch — admin2 sends different params than admin1", async () => {
+      await voteConfig(admin1, { ...baseParams, maxDiffBps: 150 });
+
+      try {
+        await voteConfig(admin2, { ...baseParams, maxDiffBps: 200 });
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("ConfigParamsMismatch");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
+    });
+
+    it("AdminIsBridgeAuthority — proposed admin list contains the current bridge_authority", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const currentAuthority = config.bridgeAuthority;
+
+      const badAdmins: [PublicKey, PublicKey, PublicKey] = [
+        admin1.publicKey,
+        admin2.publicKey,
+        currentAuthority,
+      ];
+
+      await voteConfig(admin1, { ...baseParams, admins: badAdmins });
+
+      try {
+        await voteConfig(admin2, { ...baseParams, admins: badAdmins });
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("AdminIsBridgeAuthority");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(configAfter.configVotes, [false, false, false], "votes cleared after cleanup");
+    });
+
+    it("InvalidRateLimitConfig — max_amount_per_slots > 0 with slot_window = 0", async () => {
+      const params = { ...baseParams, maxAmountPerSlots: new BN(1_000_000) };
+
+      await voteConfig(admin1, params);
+
+      try {
+        await voteConfig(admin2, params);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
+    });
   });
 
-  // ─── independent_pause_states ───────────────────────────────────────────────
+  describe("revoke_config_vote", () => {
+    const baseParams = {
+      maxDiffBps: null,
+      balanceStalenessSec: null,
+      enableThreshold: null,
+      bridgeAuthority: null,
+      admins: null,
+      maxAmountPerSlots: null,
+      slotWindow: null,
+      maxAmountPerSeconds: null,
+      timeWindow: null,
+      minBridgeAmount: null,
+    };
+
+    it("NotAdmin — non-admin cannot revoke a config vote", async () => {
+      try {
+        await program.methods
+          .revokeConfigVote()
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+    });
+
+    it("NotVoted — admin revokes without having voted", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false], "pre-condition: no pending votes");
+
+      try {
+        await program.methods
+          .revokeConfigVote()
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotVoted");
+      }
+    });
+
+    it("happy path — admin revokes and vote count decreases", async () => {
+      await voteConfig(admin1, { ...baseParams, maxDiffBps: 200 });
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [true, false, false], "vote recorded before revoke");
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false], "vote cleared after revoke");
+    });
+
+    it("clears pending_config_hash when last vote is revoked", async () => {
+      await voteConfig(admin1, { ...baseParams, maxDiffBps: 300 });
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const zeroHash = new Array(32).fill(0);
+      assert.notDeepEqual(
+        Array.from(config.pendingConfigHash),
+        zeroHash,
+        "pending_config_hash must be set after a vote"
+      );
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(
+        Array.from(config.pendingConfigHash),
+        zeroHash,
+        "pending_config_hash cleared when last vote is revoked"
+      );
+    });
+  });
 
   describe("independent_pause_states", () => {
     it("pausing mint does not change burn_paused", async () => {
@@ -803,8 +988,6 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  // ─── rate_limiter ────────────────────────────────────────────────────────────
-
   describe("rate_limiter", () => {
     let rateLimitRecipient: Keypair;
     let rateLimitAta: PublicKey;
@@ -820,6 +1003,7 @@ describe("solana-bridge-program", () => {
       slotWindow: null,
       maxAmountPerSeconds: null,
       timeWindow: null,
+      minBridgeAmount: null,
     };
 
     before(async () => {
@@ -1051,8 +1235,6 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  // ─── stop / resume cycle ────────────────────────────────────────────────────
-
   describe("stop / resume cycle", () => {
     it("stop → resume → stop → resume leaves mint unpaused with clean votes", async () => {
       const assertMintVotesClear = async () => {
@@ -1064,7 +1246,6 @@ describe("solana-bridge-program", () => {
       const initial = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(initial.mintPaused, "mint should start unpaused");
 
-      // ── cycle 1 ─────────────────────────────────────────────────────────────
       await disableMint();
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.mintPaused, "cycle 1: mint paused");
@@ -1079,21 +1260,29 @@ describe("solana-bridge-program", () => {
       assert.isTrue(config.mintPaused, "cycle 1: 1 vote not enough");
       assert.deepEqual(config.enableMintVotes, [true, false, false]);
 
+      try {
+        await program.methods
+          .disable({ mint: {} })
+          .accountsPartial({ admin: admin2.publicKey })
+          .signers([admin2])
+          .rpc();
+        assert.fail("should have thrown AlreadyPaused");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("AlreadyPaused");
+      }
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.mintPaused, "cycle 1: still paused after rejected 2nd disable");
+      assert.deepEqual(config.enableMintVotes, [true, false, false], "vote unchanged after rejected disable");
+
       await program.methods
-        .disable({ mint: {} })
+        .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
         .rpc();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.mintPaused, "cycle 1: still paused after 2nd disable");
-      await assertMintVotesClear();
-
-      await enableMint();
-      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.mintPaused, "cycle 1: mint re-enabled");
       await assertMintVotesClear();
 
-      // ── cycle 2 ─────────────────────────────────────────────────────────────
       await disableMint();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.mintPaused, "cycle 2: mint paused");
@@ -1105,7 +1294,7 @@ describe("solana-bridge-program", () => {
       await assertMintVotesClear();
     });
 
-    it("mint succeeds after stop → resume cycle", async () => {
+    it("mints correctly after stop → resume cycle", async () => {
       const cycleRecipient = Keypair.generate();
       await airdrop(connection, cycleRecipient.publicKey, 2);
 
@@ -1153,6 +1342,711 @@ describe("solana-bridge-program", () => {
         tokenAccount.amount.toString(),
         amount.toString(),
         "tokens minted after stop/resume cycle"
+      );
+    });
+  });
+
+  function orderIdToBytes(orderId: BN): Buffer {
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64LE(BigInt(orderId.toString()));
+    return buf;
+  }
+
+  function findOrderPda(orderId: BN): PublicKey {
+    const [pda] = PublicKey.findProgramAddressSync(
+      [ORDER_SEED, orderIdToBytes(orderId)],
+      program.programId
+    );
+    return pda;
+  }
+
+  async function getActiveAuthority(): Promise<Keypair> {
+    const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+    return [bridgeAuthority, newBridgeAuthority].find((kp) =>
+      kp && kp.publicKey.equals(config.bridgeAuthority)
+    )!;
+  }
+
+  describe("bridge", () => {
+    let bridgeUser: Keypair;
+    let bridgeUserAta: PublicKey;
+    let vaultAta: PublicKey;
+    let activeAuthority: Keypair;
+    let alienAddress: number[];
+    let firstOrderId: BN;
+
+    const MINT_TO_USER = new BN(10_000_000);
+    const BRIDGE_AMOUNT = new BN(500_000);
+
+    before(async () => {
+      bridgeUser = Keypair.generate();
+      await airdrop(connection, bridgeUser.publicKey, 5);
+
+      activeAuthority = await getActiveAuthority();
+
+      vaultAta = getAssociatedTokenAddressSync(
+        walnMint,
+        mintAuthorityPda,
+        true,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      bridgeUserAta = await createAssociatedTokenAccount(
+        connection,
+        bridgeUser,
+        walnMint,
+        bridgeUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      await program.methods
+        .mintWaln(MINT_TO_USER)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: bridgeUser.publicKey,
+          recipientTokenAccount: bridgeUserAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      alienAddress = Array.from(Buffer.alloc(32).fill(0xab));
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      firstOrderId = config.nextOrderId;
+    });
+
+    it("fails when burn is paused", async () => {
+      await program.methods
+        .disable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      try {
+        await program.methods
+          .bridge(BRIDGE_AMOUNT, alienAddress)
+          .accountsPartial({
+            user: bridgeUser.publicKey,
+            walnMint,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([bridgeUser])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("BurnPaused");
+      }
+
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+    });
+
+    it("fails with amount = 0 (InvalidAmount)", async () => {
+      try {
+        await program.methods
+          .bridge(new BN(0), alienAddress)
+          .accountsPartial({
+            user: bridgeUser.publicKey,
+            walnMint,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([bridgeUser])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidAmount");
+      }
+    });
+
+    it("fails when amount is below minBridgeAmount", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const tooSmall = config.minBridgeAmount.subn(1);
+      if (tooSmall.lten(0)) {
+        assert.isTrue(true, "minBridgeAmount is already 1; skip sub-1 test");
+        return;
+      }
+      try {
+        await program.methods
+          .bridge(tooSmall, alienAddress)
+          .accountsPartial({
+            user: bridgeUser.publicKey,
+            walnMint,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([bridgeUser])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("AmountBelowMinimum");
+      }
+    });
+
+    it("fails with all-zero alien_address (InvalidPubkey)", async () => {
+      try {
+        await program.methods
+          .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32, 0)))
+          .accountsPartial({
+            user: bridgeUser.publicKey,
+            walnMint,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([bridgeUser])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidPubkey");
+      }
+    });
+
+    it("creates BridgeOrder PDA and transfers tokens to vault", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const currentOrderId = configBefore.nextOrderId;
+      const orderPda = findOrderPda(currentOrderId);
+
+      const userBalBefore = (
+        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+
+      let vaultBalBefore = BigInt(0);
+      try {
+        vaultBalBefore = (
+          await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+        ).amount;
+      } catch {}
+
+      const sig = await program.methods
+        .bridge(BRIDGE_AMOUNT, alienAddress)
+        .accountsPartial({
+          user: bridgeUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([bridgeUser])
+        .rpc();
+      await connection.confirmTransaction(sig, "confirmed");
+
+      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        configAfter.nextOrderId.toString(),
+        currentOrderId.addn(1).toString(),
+        "next_order_id incremented by 1"
+      );
+
+      const order = await program.account.bridgeOrder.fetch(orderPda);
+      assert.equal(order.id.toString(), currentOrderId.toString(), "order.id correct");
+      assert.isTrue(order.sender.equals(bridgeUser.publicKey), "order.sender correct");
+      assert.equal(order.amount.toString(), BRIDGE_AMOUNT.toString(), "order.amount correct");
+      assert.deepEqual(Array.from(order.alienAddress), alienAddress, "order.alienAddress correct");
+
+      const userBalAfter = (
+        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(
+        (userBalBefore - userBalAfter).toString(),
+        BRIDGE_AMOUNT.toString(),
+        "user balance decreased by BRIDGE_AMOUNT"
+      );
+
+      const vaultBalAfter = (
+        await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(
+        (vaultBalAfter - vaultBalBefore).toString(),
+        BRIDGE_AMOUNT.toString(),
+        "vault balance increased by BRIDGE_AMOUNT"
+      );
+    });
+
+    it("multiple bridge calls each create distinct Order PDAs and increment next_order_id", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const idBefore = configBefore.nextOrderId;
+
+      const sig1 = await program.methods
+        .bridge(BRIDGE_AMOUNT, alienAddress)
+        .accountsPartial({
+          user: bridgeUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([bridgeUser])
+        .rpc();
+      await connection.confirmTransaction(sig1, "confirmed");
+
+      const sig2 = await program.methods
+        .bridge(BRIDGE_AMOUNT, alienAddress)
+        .accountsPartial({
+          user: bridgeUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([bridgeUser])
+        .rpc();
+      await connection.confirmTransaction(sig2, "confirmed");
+
+      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        configAfter.nextOrderId.toString(),
+        idBefore.addn(2).toString(),
+        "next_order_id incremented by 2"
+      );
+
+      const order1 = await program.account.bridgeOrder.fetch(findOrderPda(idBefore));
+      const order2 = await program.account.bridgeOrder.fetch(findOrderPda(idBefore.addn(1)));
+      assert.equal(order1.id.toString(), idBefore.toString());
+      assert.equal(order2.id.toString(), idBefore.addn(1).toString());
+    });
+  });
+
+  describe("execute_order", () => {
+    let executeUser: Keypair;
+    let executeUserAta: PublicKey;
+    let vaultAta: PublicKey;
+    let activeAuthority: Keypair;
+    let orderId: BN;
+
+    const MINT_TO_EXECUTE_USER = new BN(5_000_000);
+    const BRIDGE_AMOUNT = new BN(1_000_000);
+
+    before(async () => {
+      executeUser = Keypair.generate();
+      await airdrop(connection, executeUser.publicKey, 5);
+
+      activeAuthority = await getActiveAuthority();
+
+      vaultAta = getAssociatedTokenAddressSync(
+        walnMint,
+        mintAuthorityPda,
+        true,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      executeUserAta = await createAssociatedTokenAccount(
+        connection,
+        executeUser,
+        walnMint,
+        executeUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      await program.methods
+        .mintWaln(MINT_TO_EXECUTE_USER)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: executeUser.publicKey,
+          recipientTokenAccount: executeUserAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      orderId = configBefore.nextOrderId;
+
+      await program.methods
+        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xcd)))
+        .accountsPartial({
+          user: executeUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([executeUser])
+        .rpc();
+    });
+
+    it("fails when called by a non-bridge-authority signer", async () => {
+      try {
+        await program.methods
+          .executeOrder(orderId)
+          .accountsPartial({
+            bridgeAuthority: outsider.publicKey,
+            walnMint,
+            sender: executeUser.publicKey,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotBridgeAuthority");
+      }
+    });
+
+    it("fails when burn is paused", async () => {
+      await program.methods
+        .disable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      try {
+        await program.methods
+          .executeOrder(orderId)
+          .accountsPartial({
+            bridgeAuthority: activeAuthority.publicKey,
+            walnMint,
+            sender: executeUser.publicKey,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([activeAuthority])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("BurnPaused");
+      }
+
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+    });
+
+    it("burns vault tokens, increments total_burned, closes order PDA, refunds rent to sender", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const vaultBalBefore = (
+        await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      const senderLamportsBefore = await connection.getBalance(executeUser.publicKey, "confirmed");
+
+      const sig = await program.methods
+        .executeOrder(orderId)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          sender: executeUser.publicKey,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+      await connection.confirmTransaction(sig, "confirmed");
+
+      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        configAfter.totalBurned.toString(),
+        configBefore.totalBurned.add(BRIDGE_AMOUNT).toString(),
+        "total_burned incremented by order amount"
+      );
+
+      const vaultBalAfter = (
+        await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(
+        (vaultBalBefore - vaultBalAfter).toString(),
+        BRIDGE_AMOUNT.toString(),
+        "vault balance decreased by BRIDGE_AMOUNT (tokens burned)"
+      );
+
+      const mintInfo = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
+      assert.equal(
+        mintInfo.supply.toString(),
+        configAfter.totalMintedWaln.sub(configAfter.totalBurned).toString(),
+        "on-chain supply equals total_minted - total_burned after execute"
+      );
+
+      try {
+        await program.account.bridgeOrder.fetch(findOrderPda(orderId));
+        assert.fail("order PDA should be closed");
+      } catch (e: any) {
+        assert.ok(e, "order PDA no longer exists");
+      }
+
+      const senderLamportsAfter = await connection.getBalance(executeUser.publicKey, "confirmed");
+      assert.isTrue(
+        senderLamportsAfter > senderLamportsBefore,
+        "sender received rent refund when order was closed"
+      );
+    });
+  });
+
+  describe("cancel_order", () => {
+    let cancelUser: Keypair;
+    let cancelUserAta: PublicKey;
+    let ataLivenessUser: Keypair;
+    let ataLivenessUserAta: PublicKey;
+    let activeAuthority: Keypair;
+    let orderId: BN;
+    let ataLivenessOrderId: BN;
+
+    const BRIDGE_AMOUNT = new BN(1_000_000);
+
+    before(async () => {
+      cancelUser = Keypair.generate();
+      ataLivenessUser = Keypair.generate();
+      await Promise.all([
+        airdrop(connection, cancelUser.publicKey, 5),
+        airdrop(connection, ataLivenessUser.publicKey, 5),
+      ]);
+
+      activeAuthority = await getActiveAuthority();
+
+      cancelUserAta = await createAssociatedTokenAccount(
+        connection,
+        cancelUser,
+        walnMint,
+        cancelUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      ataLivenessUserAta = await createAssociatedTokenAccount(
+        connection,
+        ataLivenessUser,
+        walnMint,
+        ataLivenessUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      await program.methods
+        .mintWaln(BRIDGE_AMOUNT)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: cancelUser.publicKey,
+          recipientTokenAccount: cancelUserAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      await program.methods
+        .mintWaln(BRIDGE_AMOUNT)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          recipient: ataLivenessUser.publicKey,
+          recipientTokenAccount: ataLivenessUserAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      orderId = configBefore.nextOrderId;
+
+      await program.methods
+        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xef)))
+        .accountsPartial({
+          user: cancelUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([cancelUser])
+        .rpc();
+
+      ataLivenessOrderId = orderId.addn(1);
+
+      await program.methods
+        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xef)))
+        .accountsPartial({
+          user: ataLivenessUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([ataLivenessUser])
+        .rpc();
+    });
+
+    it("fails when called by a non-bridge-authority signer", async () => {
+      try {
+        await program.methods
+          .cancelOrder(orderId)
+          .accountsPartial({
+            bridgeAuthority: outsider.publicKey,
+            walnMint,
+            sender: cancelUser.publicKey,
+            senderTokenAccount: cancelUserAta,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotBridgeAuthority");
+      }
+    });
+
+    it("returns wALN to sender, closes order PDA, refunds rent to sender", async () => {
+      const userBalBefore = (
+        await getAccount(connection, cancelUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      const senderLamportsBefore = await connection.getBalance(cancelUser.publicKey, "confirmed");
+
+      const sig = await program.methods
+        .cancelOrder(orderId)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          sender: cancelUser.publicKey,
+          senderTokenAccount: cancelUserAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+      await connection.confirmTransaction(sig, "confirmed");
+
+      const userBalAfter = (
+        await getAccount(connection, cancelUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(
+        (userBalAfter - userBalBefore).toString(),
+        BRIDGE_AMOUNT.toString(),
+        "user received BRIDGE_AMOUNT back"
+      );
+
+      try {
+        await program.account.bridgeOrder.fetch(findOrderPda(orderId));
+        assert.fail("order PDA should be closed");
+      } catch (e: any) {
+        assert.ok(e, "order PDA no longer exists");
+      }
+
+      const senderLamportsAfter = await connection.getBalance(cancelUser.publicKey, "confirmed");
+      assert.isTrue(
+        senderLamportsAfter > senderLamportsBefore,
+        "sender received rent refund when order was closed"
+      );
+    });
+
+    it("ATA liveness: recreates closed sender ATA via init_if_needed and still returns tokens", async () => {
+      const ataBalBefore = (
+        await getAccount(connection, ataLivenessUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(ataBalBefore.toString(), "0", "ataLivenessUser bridged all tokens; ATA must be empty");
+
+      await closeAccount(
+        connection,
+        ataLivenessUser,
+        ataLivenessUserAta,
+        ataLivenessUser.publicKey,
+        ataLivenessUser,
+        undefined,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      let ataExists = true;
+      try {
+        await getAccount(connection, ataLivenessUserAta, "confirmed", TOKEN_2022_PROGRAM_ID);
+      } catch {
+        ataExists = false;
+      }
+      assert.isFalse(ataExists, "ATA must be closed before cancel");
+
+      const sig = await program.methods
+        .cancelOrder(ataLivenessOrderId)
+        .accountsPartial({
+          bridgeAuthority: activeAuthority.publicKey,
+          walnMint,
+          sender: ataLivenessUser.publicKey,
+          senderTokenAccount: ataLivenessUserAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([activeAuthority])
+        .rpc();
+      await connection.confirmTransaction(sig, "confirmed");
+
+      const userBalAfter = (
+        await getAccount(connection, ataLivenessUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(
+        userBalAfter.toString(),
+        BRIDGE_AMOUNT.toString(),
+        "ATA recreated and tokens returned despite prior closure"
+      );
+
+      try {
+        await program.account.bridgeOrder.fetch(findOrderPda(ataLivenessOrderId));
+        assert.fail("order PDA should be closed");
+      } catch (e: any) {
+        assert.ok(e, "order PDA closed after cancel");
+      }
+    });
+
+    it("total_burned is unchanged after cancel_order", async () => {
+      const tbUser = Keypair.generate();
+      await airdrop(connection, tbUser.publicKey, 2);
+
+      const tbAta = await createAssociatedTokenAccount(
+        connection,
+        tbUser,
+        walnMint,
+        tbUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+
+      const tbAmount = new BN(2_000_000);
+      const currentAuthority = await getActiveAuthority();
+
+      await program.methods
+        .mintWaln(tbAmount)
+        .accountsPartial({
+          bridgeAuthority: currentAuthority.publicKey,
+          walnMint,
+          recipient: tbUser.publicKey,
+          recipientTokenAccount: tbAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([currentAuthority])
+        .rpc();
+
+      const configBeforeBridge = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const tbOrderId = configBeforeBridge.nextOrderId;
+
+      await program.methods
+        .bridge(tbAmount, Array.from(Buffer.alloc(32).fill(0xaa)))
+        .accountsPartial({
+          user: tbUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([tbUser])
+        .rpc();
+
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const totalBurnedBefore = configBefore.totalBurned;
+
+      await program.methods
+        .cancelOrder(tbOrderId)
+        .accountsPartial({
+          bridgeAuthority: currentAuthority.publicKey,
+          walnMint,
+          sender: tbUser.publicKey,
+          senderTokenAccount: tbAta,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([currentAuthority])
+        .rpc();
+
+      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        configAfter.totalBurned.toString(),
+        totalBurnedBefore.toString(),
+        "total_burned must not change after cancel_order"
       );
     });
   });

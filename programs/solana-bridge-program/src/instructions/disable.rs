@@ -25,11 +25,13 @@ pub fn handler(ctx: Context<Disable>, target: PauseTarget) -> Result<()> {
 
     match target {
         PauseTarget::Mint => {
+            require!(!config.mint_paused, BridgeError::AlreadyPaused);
             config.mint_paused = true;
             config.enable_mint_votes = [false; NUM_ADMINS];
             emit!(MintPaused { actor: admin_key });
         }
         PauseTarget::Burn => {
+            require!(!config.burn_paused, BridgeError::AlreadyPaused);
             config.burn_paused = true;
             config.enable_burn_votes = [false; NUM_ADMINS];
             emit!(BurnPaused { actor: admin_key });
