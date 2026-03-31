@@ -68,11 +68,6 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
     let now = clock.unix_timestamp;
     let current_slot = clock.slot;
 
-    require!(
-        now - config.last_balance_update < config.balance_staleness_sec,
-        BridgeError::StaleBalance
-    );
-
     if config.max_amount_per_slots > 0 {
         if current_slot - config.slot_window_start >= config.slot_window {
             config.slot_window_start = current_slot;
@@ -103,20 +98,6 @@ pub fn handler(ctx: Context<MintWaln>, amount: u64) -> Result<()> {
         .total_minted_waln
         .checked_add(amount)
         .ok_or(BridgeError::Overflow)?;
-
-    let new_net_supply = new_total
-        .checked_sub(config.total_burned)
-        .ok_or(BridgeError::Overflow)?;
-
-    let max_allowed_u128 = (config.locked_aln_balance as u128)
-        .checked_mul((10000u128).checked_add(config.max_diff_bps as u128).ok_or(BridgeError::Overflow)?)
-        .ok_or(BridgeError::Overflow)?
-        .checked_div(10000)
-        .ok_or(BridgeError::Overflow)?;
-
-    let max_allowed = u64::try_from(max_allowed_u128).map_err(|_| error!(BridgeError::SafeCastOverflow))?;
-
-    require!(new_net_supply <= max_allowed, BridgeError::ExcessiveDiff);
 
     config.total_minted_waln = new_total;
 

@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MAX_DIFF_BPS_CAP, MINT_AUTHORITY_SEED, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::BridgeConfig;
 
@@ -11,8 +11,6 @@ pub struct InitializeParams {
     pub admins: [Pubkey; NUM_ADMINS],
     pub enable_threshold: u8,
     pub bridge_authority: Pubkey,
-    pub max_diff_bps: u16,
-    pub balance_staleness_sec: i64,
     pub min_bridge_amount: u64,
 }
 
@@ -58,18 +56,8 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     );
 
     require!(
-        params.balance_staleness_sec > 0,
-        BridgeError::InvalidParam
-    );
-
-    require!(
         params.min_bridge_amount > 0,
         BridgeError::InvalidParam
-    );
-
-    require!(
-        params.max_diff_bps <= MAX_DIFF_BPS_CAP,
-        BridgeError::MaxDiffBpsTooHigh
     );
 
     for i in 0..NUM_ADMINS {
@@ -94,11 +82,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.bridge_authority = params.bridge_authority;
     config.waln_mint = ctx.accounts.waln_mint.key();
     config.mint_authority_bump = ctx.bumps.mint_authority;
-    config.locked_aln_balance = 0;
     config.total_minted_waln = 0;
-    config.max_diff_bps = params.max_diff_bps;
-    config.last_balance_update = 0;
-    config.balance_staleness_sec = params.balance_staleness_sec;
     config.enable_mint_votes = [false; NUM_ADMINS];
     config.enable_burn_votes = [false; NUM_ADMINS];
     config.config_votes = [false; NUM_ADMINS];

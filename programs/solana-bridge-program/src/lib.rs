@@ -9,7 +9,7 @@ pub mod utils;
 
 use instructions::*;
 
-declare_id!("7PpgJNNMjErw5nS2y4mrKJa7xq3foYhDuC2MeLPBybat");
+declare_id!("DeRwLNgikpRZJ6VyEvPxCvNptijtsAkM6dEk3wKKJUG");
 
 #[program]
 pub mod solana_bridge_program {
@@ -29,10 +29,6 @@ pub mod solana_bridge_program {
 
     pub fn vote_enable(ctx: Context<VoteEnable>, target: state::PauseTarget) -> Result<()> {
         vote_enable::handler(ctx, target)
-    }
-
-    pub fn update_locked_balance(ctx: Context<UpdateLockedBalance>, new_balance: u64) -> Result<()> {
-        update_locked_balance::handler(ctx, new_balance)
     }
 
     pub fn vote_update_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {

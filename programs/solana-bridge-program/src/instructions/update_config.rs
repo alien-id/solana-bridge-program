@@ -1,13 +1,11 @@
 use anchor_lang::prelude::*;
 use solana_sha256_hasher::hashv;
-use crate::constants::{BRIDGE_CONFIG_SEED, MAX_DIFF_BPS_CAP, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::BridgeConfig;
 
 #[derive(AnchorSerialize, AnchorDeserialize)]
 pub struct UpdateConfigParams {
-    pub max_diff_bps: Option<u16>,
-    pub balance_staleness_sec: Option<i64>,
     pub enable_threshold: Option<u8>,
     pub bridge_authority: Option<Pubkey>,
     pub admins: Option<[Pubkey; NUM_ADMINS]>,
@@ -48,12 +46,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
 
     require!(!config.config_votes[admin_index], BridgeError::AlreadyVoted);
 
-    if let Some(staleness) = params.balance_staleness_sec {
-        require!(staleness > 0, BridgeError::InvalidParam);
-    }
-    if let Some(max_diff_bps) = params.max_diff_bps {
-        require!(max_diff_bps <= MAX_DIFF_BPS_CAP, BridgeError::MaxDiffBpsTooHigh);
-    }
     if let Some(threshold) = params.enable_threshold {
         require!(
             threshold >= 2 && threshold <= NUM_ADMINS as u8,
@@ -91,12 +83,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
 
     let vote_count = config.config_votes.iter().filter(|&&v| v).count();
     if vote_count >= config.enable_threshold as usize {
-        if let Some(max_diff_bps) = params.max_diff_bps {
-            config.max_diff_bps = max_diff_bps;
-        }
-        if let Some(staleness) = params.balance_staleness_sec {
-            config.balance_staleness_sec = staleness;
-        }
         if let Some(threshold) = params.enable_threshold {
             config.enable_threshold = threshold;
         }

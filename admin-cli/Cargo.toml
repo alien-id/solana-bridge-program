@@ -16,6 +16,7 @@ anyhow = "1.0"
 shellexpand = "3.1"
 solana-bridge-program = { path = "../programs/solana-bridge-program", features = ["no-entrypoint"] }
 bs58 = "0.5"
+hex = "0.4"
 solana-rpc-client = "2.3.13"
 spl-transfer-hook-interface = "0.10.0"
 tokio = { version = "1", features = ["rt"] }

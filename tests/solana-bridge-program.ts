@@ -135,9 +135,6 @@ describe("solana-bridge-program", () => {
   let credentialAuthority: any;
 
   const ENABLE_THRESHOLD = 2;
-  const MAX_DIFF_BPS = 500;
-  const BALANCE_STALENESS_SEC = new BN(3600);
-  const LOCKED_BALANCE = new BN("1000000000000");
 
   before(async () => {
     await Promise.all([
@@ -564,8 +561,6 @@ describe("solana-bridge-program", () => {
           admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey],
           enableThreshold: ENABLE_THRESHOLD,
           bridgeAuthority: bridgeAuthority.publicKey,
-          maxDiffBps: MAX_DIFF_BPS,
-          balanceStalenessSec: BALANCE_STALENESS_SEC,
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
         })
         .accountsPartial({
@@ -581,7 +576,6 @@ describe("solana-bridge-program", () => {
       assert.isFalse(config.mintPaused, "mint starts unpaused (TRD §9)");
       assert.isFalse(config.burnPaused, "burn starts unpaused (TRD §9)");
       assert.equal(config.enableThreshold, ENABLE_THRESHOLD);
-      assert.equal(config.maxDiffBps, MAX_DIFF_BPS);
       assert.isTrue(config.bridgeAuthority.equals(bridgeAuthority.publicKey));
       assert.isTrue(config.walnMint.equals(walnMint));
       assert.isTrue(config.totalMintedWaln.eqn(0));
@@ -618,8 +612,6 @@ describe("solana-bridge-program", () => {
             admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey],
             enableThreshold: ENABLE_THRESHOLD,
             bridgeAuthority: bridgeAuthority.publicKey,
-            maxDiffBps: MAX_DIFF_BPS,
-            balanceStalenessSec: BALANCE_STALENESS_SEC,
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
           })
           .accountsPartial({
@@ -788,32 +780,6 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  describe("update_locked_balance", () => {
-    it("fails for a non-bridge-authority signer", async () => {
-      try {
-        await program.methods
-          .updateLockedBalance(new BN(1_000_000))
-          .accountsPartial({ bridgeAuthority: outsider.publicKey })
-          .signers([outsider])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("NotBridgeAuthority");
-      }
-    });
-
-    it("updates locked balance and last_balance_update timestamp", async () => {
-      await program.methods
-        .updateLockedBalance(LOCKED_BALANCE)
-        .accountsPartial({ bridgeAuthority: bridgeAuthority.publicKey })
-        .signers([bridgeAuthority])
-        .rpc();
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.lockedAlnBalance.eq(LOCKED_BALANCE));
-      assert.isTrue(config.lastBalanceUpdate.gtn(0));
-    });
-  });
 
   describe("mint_waln", () => {
     let recipientAta: PublicKey;
@@ -890,51 +856,6 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("fails when amount would exceed locked_balance * (1 + max_diff_bps/10000)", async () => {
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const overAmount = config.lockedAlnBalance
-        .mul(new BN(10000 + config.maxDiffBps))
-        .div(new BN(10000))
-        .addn(1);
-
-      try {
-        await program.methods
-          .mintWaln(overAmount)
-          .accountsPartial({
-            bridgeAuthority: bridgeAuthority.publicKey,
-            walnMint,
-            recipient: recipient.publicKey,
-            recipientTokenAccount: recipientAta,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
-          .signers([bridgeAuthority])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("ExcessiveDiff");
-      }
-    });
-
-    it("rejects balance_staleness_sec of 0 via config vote", async () => {
-      const noArgs = {
-        maxDiffBps: null,
-        balanceStalenessSec: null,
-        enableThreshold: null,
-        bridgeAuthority: null,
-        admins: null,
-        maxAmountPerSlots: null,
-        slotWindow: null,
-        maxAmountPerSeconds: null,
-        timeWindow: null,
-        minBridgeAmount: null,
-      };
-      try {
-        await voteConfig(admin1, { ...noArgs, balanceStalenessSec: new BN(0) });
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("InvalidParam");
-      }
-    });
 
     it("mints wALN to recipient and increments total_minted_waln", async () => {
       const amount = new BN(1_000_000);
@@ -1017,38 +938,9 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  describe("update_locked_balance auto-stop", () => {
-    it("auto-pauses mint when total_minted_waln exceeds threshold, burn unaffected", async () => {
-      await program.methods
-        .updateLockedBalance(new BN(1))
-        .accountsPartial({ bridgeAuthority: bridgeAuthority.publicKey })
-        .signers([bridgeAuthority])
-        .rpc();
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.mintPaused, "mint auto-paused");
-      assert.isFalse(config.burnPaused, "burn unaffected by auto-pause");
-    });
-
-    it("re-enable mint after auto-stop and restore balance", async () => {
-      await enableMint();
-
-      await program.methods
-        .updateLockedBalance(LOCKED_BALANCE)
-        .accountsPartial({ bridgeAuthority: bridgeAuthority.publicKey })
-        .signers([bridgeAuthority])
-        .rpc();
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.mintPaused, "mint is unpaused");
-      assert.isTrue(config.lockedAlnBalance.eq(LOCKED_BALANCE));
-    });
-  });
 
   describe("vote_update_config", () => {
     const baseParams = {
-      maxDiffBps: null,
-      balanceStalenessSec: null,
       enableThreshold: null,
       bridgeAuthority: null,
       admins: null,
@@ -1067,7 +959,7 @@ describe("solana-bridge-program", () => {
     it("fails for a non-admin signer", async () => {
       try {
         await program.methods
-          .voteUpdateConfig({ ...baseParams, maxDiffBps: 200 })
+          .voteUpdateConfig({ ...baseParams, bridgeAuthority: newBridgeAuthority.publicKey })
           .accountsPartial({ admin: outsider.publicKey })
           .signers([outsider])
           .rpc();
@@ -1082,15 +974,13 @@ describe("solana-bridge-program", () => {
 
       await voteConfig(admin1, {
         ...baseParams,
-        maxDiffBps: 100,
         bridgeAuthority: newBridgeAuthority.publicKey,
       });
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.maxDiffBps,
-        configBefore.maxDiffBps,
-        "maxDiffBps unchanged after 1 vote"
+      assert.isTrue(
+        config.bridgeAuthority.equals(configBefore.bridgeAuthority),
+        "bridgeAuthority unchanged after 1 vote"
       );
       assert.deepEqual(config.configVotes, [true, false, false]);
     });
@@ -1099,7 +989,6 @@ describe("solana-bridge-program", () => {
       try {
         await voteConfig(admin1, {
           ...baseParams,
-          maxDiffBps: 100,
           bridgeAuthority: newBridgeAuthority.publicKey,
         });
         assert.fail("should have thrown");
@@ -1111,20 +1000,12 @@ describe("solana-bridge-program", () => {
     it("2nd vote applies config update and resets config votes", async () => {
       await voteConfig(admin2, {
         ...baseParams,
-        maxDiffBps: 100,
         bridgeAuthority: newBridgeAuthority.publicKey,
       });
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(config.maxDiffBps, 100);
       assert.isTrue(config.bridgeAuthority.equals(newBridgeAuthority.publicKey));
       assert.deepEqual(config.configVotes, [false, false, false]);
-
-      await program.methods
-        .updateLockedBalance(LOCKED_BALANCE)
-        .accountsPartial({ bridgeAuthority: newBridgeAuthority.publicKey })
-        .signers([newBridgeAuthority])
-        .rpc();
     });
 
     it("rejects config update containing duplicate admin pubkeys", async () => {
@@ -1140,10 +1021,10 @@ describe("solana-bridge-program", () => {
     });
 
     it("ConfigParamsMismatch — admin2 sends different params than admin1", async () => {
-      await voteConfig(admin1, { ...baseParams, maxDiffBps: 150 });
+      await voteConfig(admin1, { ...baseParams, minBridgeAmount: new BN(150) });
 
       try {
-        await voteConfig(admin2, { ...baseParams, maxDiffBps: 200 });
+        await voteConfig(admin2, { ...baseParams, minBridgeAmount: new BN(200) });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("ConfigParamsMismatch");
@@ -1213,8 +1094,6 @@ describe("solana-bridge-program", () => {
 
   describe("revoke_config_vote", () => {
     const baseParams = {
-      maxDiffBps: null,
-      balanceStalenessSec: null,
       enableThreshold: null,
       bridgeAuthority: null,
       admins: null,
@@ -1255,7 +1134,7 @@ describe("solana-bridge-program", () => {
     });
 
     it("happy path — admin revokes and vote count decreases", async () => {
-      await voteConfig(admin1, { ...baseParams, maxDiffBps: 200 });
+      await voteConfig(admin1, { ...baseParams, minBridgeAmount: new BN(200) });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(config.configVotes, [true, false, false], "vote recorded before revoke");
@@ -1271,7 +1150,7 @@ describe("solana-bridge-program", () => {
     });
 
     it("clears pending_config_hash when last vote is revoked", async () => {
-      await voteConfig(admin1, { ...baseParams, maxDiffBps: 300 });
+      await voteConfig(admin1, { ...baseParams, minBridgeAmount: new BN(300) });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const zeroHash = new Array(32).fill(0);
@@ -1434,8 +1313,6 @@ describe("solana-bridge-program", () => {
     let activeAuthority: Keypair;
 
     const baseParams = {
-      maxDiffBps: null,
-      balanceStalenessSec: null,
       enableThreshold: null,
       bridgeAuthority: null,
       admins: null,
