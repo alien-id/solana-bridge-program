@@ -22,6 +22,7 @@ impl anchor_lang::ToAccountMetas for RemainingAccounts {
 pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     let program_id = program.id();
     let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
+    let (mint_authority_pubkey, _) = get_mint_authority_address(&program_id);
 
     let config: BridgeConfig = program
         .account::<BridgeConfig>(bridge_config_pubkey)
@@ -30,6 +31,7 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("\n=== Bridge Program State ===\n");
     println!("Program ID:            {}", program_id);
     println!("Bridge Config:         {}", bridge_config_pubkey);
+    println!("Mint Authority PDA:    {}", mint_authority_pubkey);
     println!("Mint Paused:           {}", config.mint_paused);
     println!("Burn Paused:           {}", config.burn_paused);
     println!("WALN Mint:             {}", config.waln_mint);
