@@ -8,10 +8,6 @@ pub enum BridgeError {
     NotAdmin,
     #[msg("Unauthorized: signer is not the bridge authority")]
     NotBridgeAuthority,
-    #[msg("Locked balance report is stale")]
-    StaleBalance,
-    #[msg("Minting would exceed the allowed difference from locked balance")]
-    ExcessiveDiff,
     #[msg("Invalid enable threshold: must be between 1 and NUM_ADMINS")]
     InvalidThreshold,
     #[msg("Arithmetic overflow")]
@@ -26,8 +22,6 @@ pub enum BridgeError {
     InvalidAmount,
     #[msg("Proposed config params do not match previous votes")]
     ConfigParamsMismatch,
-    #[msg("Arithmetic overflow on safe cast")]
-    SafeCastOverflow,
     #[msg("Invalid parameter value")]
     InvalidParam,
     #[msg("Minting is paused")]
@@ -44,8 +38,6 @@ pub enum BridgeError {
     CpiError,
     #[msg("Rate limit window must be > 0 when max amount is set")]
     InvalidRateLimitConfig,
-    #[msg("max_diff_bps exceeds maximum allowed cap")]
-    MaxDiffBpsTooHigh,
     #[msg("Target is not currently paused")]
     NotPaused,
     #[msg("Amount is below the minimum bridge amount")]

@@ -1,7 +1,7 @@
 use admin_cli::handlers::{
-    handle_cancel_order, handle_disable, handle_execute_order, handle_info, handle_initialize,
-    handle_mint_waln, handle_revoke_config_vote, handle_update_locked_balance, handle_vote_enable,
-    handle_vote_update_config,
+    handle_bridge, handle_cancel_order, handle_disable, handle_execute_order, handle_info,
+    handle_initialize, handle_mint_waln, handle_revoke_config_vote,
+    handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -53,10 +53,6 @@ enum Commands {
         #[arg(long)]
         bridge_authority: String,
         #[arg(long)]
-        max_diff_bps: u16,
-        #[arg(long)]
-        balance_staleness_sec: i64,
-        #[arg(long)]
         min_bridge_amount: u64,
     },
     Disable {
@@ -67,14 +63,7 @@ enum Commands {
         #[arg(long, value_parser = parse_pause_target)]
         target: PauseTarget,
     },
-    UpdateLockedBalance {
-        new_balance: u64,
-    },
     VoteUpdateConfig {
-        #[arg(long)]
-        max_diff_bps: Option<u16>,
-        #[arg(long)]
-        balance_staleness_sec: Option<i64>,
         #[arg(long)]
         enable_threshold: Option<u8>,
         #[arg(long)]
@@ -107,6 +96,13 @@ enum Commands {
         order_id: u64,
     },
     RevokeConfigVote,
+    Bridge {
+        #[arg(long)]
+        amount: u64,
+        /// 16-byte alien chain address as hex string (32 hex chars)
+        #[arg(long)]
+        alien_address: String,
+    },
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -181,8 +177,6 @@ fn main() -> Result<()> {
             admin3,
             enable_threshold,
             bridge_authority,
-            max_diff_bps,
-            balance_staleness_sec,
             min_bridge_amount,
         } => {
             let waln_mint = waln_mint
@@ -206,19 +200,12 @@ fn main() -> Result<()> {
                 [admin1, admin2, admin3],
                 enable_threshold,
                 bridge_authority,
-                max_diff_bps,
-                balance_staleness_sec,
                 min_bridge_amount,
             )?
         }
         Commands::Disable { target } => handle_disable(&program, target)?,
         Commands::VoteEnable { target } => handle_vote_enable(&program, target)?,
-        Commands::UpdateLockedBalance { new_balance } => {
-            handle_update_locked_balance(&program, new_balance)?
-        }
         Commands::VoteUpdateConfig {
-            max_diff_bps,
-            balance_staleness_sec,
             enable_threshold,
             bridge_authority,
             new_admin1,
@@ -247,8 +234,6 @@ fn main() -> Result<()> {
 
             handle_vote_update_config(
                 &program,
-                max_diff_bps,
-                balance_staleness_sec,
                 enable_threshold,
                 bridge_authority,
                 new_admins,
@@ -268,6 +253,14 @@ fn main() -> Result<()> {
         Commands::ExecuteOrder { order_id } => handle_execute_order(&program, order_id)?,
         Commands::CancelOrder { order_id } => handle_cancel_order(&program, order_id)?,
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
+        Commands::Bridge { amount, alien_address } => {
+            let bytes = hex::decode(&alien_address)
+                .map_err(|e| anyhow!("Invalid alien_address hex: {}", e))?;
+            let addr: [u8; 16] = bytes
+                .try_into()
+                .map_err(|_| anyhow!("alien_address must be exactly 16 bytes (32 hex chars)"))?;
+            handle_bridge(&program, amount, addr)?
+        }
     }
 
     Ok(())
