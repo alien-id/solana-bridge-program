@@ -39,7 +39,7 @@ pub mod solana_bridge_program {
         update_config::handler(ctx, params)
     }
 
-    pub fn bridge<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
+    pub fn bridge<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 16]) -> Result<()> {
         bridge::handler(ctx, amount, alien_address)
     }
 

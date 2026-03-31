@@ -1854,7 +1854,7 @@ describe("solana-bridge-program", () => {
 
       await createAttestationViaCredentialSigner(bridgeUser, TEST_SESSION_1);
 
-      alienAddress = Array.from(Buffer.alloc(32).fill(0xab));
+      alienAddress = Array.from(Buffer.alloc(16).fill(0xab));
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       firstOrderId = config.nextOrderId;
@@ -1944,7 +1944,7 @@ describe("solana-bridge-program", () => {
       const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
-          .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32, 0)))
+          .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16, 0)))
           .accountsPartial({
             user: bridgeUser.publicKey,
             walnMint,
@@ -2114,7 +2114,7 @@ describe("solana-bridge-program", () => {
 
       const hookAccountsExecute = await buildHookAccounts(connection, executeUser.publicKey, walnMint);
       await program.methods
-        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xcd)))
+        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16).fill(0xcd)))
         .accountsPartial({
           user: executeUser.publicKey,
           walnMint,
@@ -2311,7 +2311,7 @@ describe("solana-bridge-program", () => {
 
       const hookAccountsCancel = await buildHookAccounts(connection, cancelUser.publicKey, walnMint);
       await program.methods
-        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xef)))
+        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16).fill(0xef)))
         .accountsPartial({
           user: cancelUser.publicKey,
           walnMint,
@@ -2325,7 +2325,7 @@ describe("solana-bridge-program", () => {
 
       const hookAccountsAta = await buildHookAccounts(connection, ataLivenessUser.publicKey, walnMint);
       await program.methods
-        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(32).fill(0xef)))
+        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16).fill(0xef)))
         .accountsPartial({
           user: ataLivenessUser.publicKey,
           walnMint,
@@ -2492,7 +2492,7 @@ describe("solana-bridge-program", () => {
 
       const hookAccountsTb = await buildHookAccounts(connection, tbUser.publicKey, walnMint);
       await program.methods
-        .bridge(tbAmount, Array.from(Buffer.alloc(32).fill(0xaa)))
+        .bridge(tbAmount, Array.from(Buffer.alloc(16).fill(0xaa)))
         .accountsPartial({
           user: tbUser.publicKey,
           walnMint,

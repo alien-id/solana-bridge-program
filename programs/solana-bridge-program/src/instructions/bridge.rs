@@ -11,7 +11,7 @@ use crate::state::{BridgeConfig, BridgeOrder};
 use crate::utils::{get_hook_program_id, validate_hook_accounts, build_transfer_checked_ix};
 
 #[derive(Accounts)]
-#[instruction(amount: u64, alien_address: [u8; 32])]
+#[instruction(amount: u64, alien_address: [u8; 16])]
 pub struct Bridge<'info> {
     #[account(mut)]
     pub user: Signer<'info>,
@@ -67,9 +67,9 @@ pub struct Bridge<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 32]) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 16]) -> Result<()> {
     require!(amount > 0, BridgeError::InvalidAmount);
-    require!(alien_address != [0u8; 32], BridgeError::InvalidPubkey);
+    require!(alien_address != [0u8; 16], BridgeError::InvalidPubkey);
 
     let config = &mut ctx.accounts.bridge_config;
 
