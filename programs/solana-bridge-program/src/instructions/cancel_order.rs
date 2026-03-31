@@ -1,12 +1,14 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::instruction::AccountMeta;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
+use anchor_spl::token_interface::{Mint, TokenAccount};
 use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, ORDER_SEED};
 use crate::errors::BridgeError;
 use crate::events::OrderCancelled;
 use crate::state::{BridgeConfig, BridgeOrder};
+use crate::utils::{get_hook_program_id, validate_hook_accounts, build_transfer_checked_ix};
 
 #[derive(Accounts)]
 #[instruction(order_id: u64)]
@@ -69,7 +71,7 @@ pub struct CancelOrder<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<CancelOrder>, order_id: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, CancelOrder<'info>>, order_id: u64) -> Result<()> {
     let amount = ctx.accounts.order.amount;
     let decimals = ctx.accounts.waln_mint.decimals;
 
@@ -77,26 +79,50 @@ pub fn handler(ctx: Context<CancelOrder>, order_id: u64) -> Result<()> {
     let seeds: &[&[u8]] = &[MINT_AUTHORITY_SEED, &[bump]];
     let signer_seeds: &[&[&[u8]]] = &[seeds];
 
-    let ix = spl_token_2022::instruction::transfer_checked(
-        &spl_token_2022::id(),
+    let hook_offset: usize;
+    if let Ok(hook_program_id) = get_hook_program_id(&ctx.accounts.waln_mint.to_account_info()) {
+        validate_hook_accounts(
+            &ctx.remaining_accounts[..8],
+            &ctx.accounts.waln_mint.key(),
+            &ctx.accounts.mint_authority.key(),
+            &hook_program_id,
+        )?;
+        hook_offset = 8;
+    } else {
+        hook_offset = 0;
+    }
+
+    let hook_accounts = &ctx.remaining_accounts[..hook_offset];
+
+    let mut ix = build_transfer_checked_ix(
+        &ctx.accounts.token_program.key(),
         &ctx.accounts.vault.key(),
         &ctx.accounts.waln_mint.key(),
         &ctx.accounts.sender_token_account.key(),
         &ctx.accounts.mint_authority.key(),
-        &[],
         amount,
         decimals,
-    ).map_err(|_| error!(BridgeError::CpiError))?;
-    invoke_signed(
-        &ix,
-        &[
-            ctx.accounts.vault.to_account_info(),
-            ctx.accounts.waln_mint.to_account_info(),
-            ctx.accounts.sender_token_account.to_account_info(),
-            ctx.accounts.mint_authority.to_account_info(),
-        ],
-        signer_seeds,
     )?;
+
+    for acc in hook_accounts.iter() {
+        ix.accounts.push(AccountMeta {
+            pubkey: acc.key(),
+            is_signer: acc.is_signer,
+            is_writable: acc.is_writable,
+        });
+    }
+
+    let mut account_infos = vec![
+        ctx.accounts.vault.to_account_info(),
+        ctx.accounts.waln_mint.to_account_info(),
+        ctx.accounts.sender_token_account.to_account_info(),
+        ctx.accounts.mint_authority.to_account_info(),
+    ];
+    for acc in hook_accounts.iter() {
+        account_infos.push(acc.clone());
+    }
+
+    invoke_signed(&ix, &account_infos, signer_seeds)?;
 
     emit!(OrderCancelled {
         order_id,

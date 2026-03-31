@@ -9,6 +9,15 @@ use solana_bridge_program::{
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
+use crate::utils::get_transfer_hook_remaining_accounts;
+
+struct RemainingAccounts(Vec<anchor_client::solana_sdk::instruction::AccountMeta>);
+
+impl anchor_lang::ToAccountMetas for RemainingAccounts {
+    fn to_account_metas(&self, _is_signer: Option<bool>) -> Vec<anchor_client::solana_sdk::instruction::AccountMeta> {
+        self.0.clone()
+    }
+}
 
 pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     let program_id = program.id();
@@ -445,6 +454,15 @@ pub fn handle_cancel_order(program: &Program<Arc<Keypair>>, order_id: u64) -> Re
         order.amount as f64 / 1e9
     );
 
+    let hook_accounts = get_transfer_hook_remaining_accounts(
+        &program.rpc(),
+        &vault,
+        &waln_mint,
+        &sender_token_account,
+        &mint_authority,
+        order.amount,
+    )?;
+
     let tx = program
         .request()
         .accounts(solana_bridge_program::accounts::CancelOrder {
@@ -460,6 +478,7 @@ pub fn handle_cancel_order(program: &Program<Arc<Keypair>>, order_id: u64) -> Re
             associated_token_program: anchor_spl::associated_token::ID,
             system_program: system_program::ID,
         })
+        .accounts(RemainingAccounts(hook_accounts))
         .args(solana_bridge_program::instruction::CancelOrder { order_id })
         .send()?;
 

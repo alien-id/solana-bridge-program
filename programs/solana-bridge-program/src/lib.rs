@@ -47,7 +47,7 @@ pub mod solana_bridge_program {
         execute_order::handler(ctx, order_id)
     }
 
-    pub fn cancel_order(ctx: Context<CancelOrder>, order_id: u64) -> Result<()> {
+    pub fn cancel_order<'info>(ctx: Context<'_, '_, '_, 'info, CancelOrder<'info>>, order_id: u64) -> Result<()> {
         cancel_order::handler(ctx, order_id)
     }
 

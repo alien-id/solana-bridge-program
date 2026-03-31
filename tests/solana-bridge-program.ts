@@ -1,22 +1,97 @@
 import * as anchor from "@coral-xyz/anchor";
 import { BN, Program } from "@coral-xyz/anchor";
 import { SolanaBridgeProgram } from "../target/types/solana_bridge_program";
-import { Keypair, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
+import {
+  Keypair,
+  PublicKey,
+  LAMPORTS_PER_SOL,
+  SystemProgram,
+  Transaction,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
 import {
   TOKEN_2022_PROGRAM_ID,
-  createMint,
   createAssociatedTokenAccount,
   getMint,
   getAccount,
   getAssociatedTokenAddressSync,
   closeAccount,
+  ExtensionType,
+  getMintLen,
+  createInitializeMintInstruction,
+  createInitializeTransferHookInstruction,
 } from "@solana/spl-token";
 import { assert, expect } from "chai";
 import { buildHookAccounts } from "../sdk/utils";
+import {
+  deriveCredentialPda,
+  deriveSchemaPda,
+  deriveAttestationPda,
+  deriveEventAuthorityAddress,
+  getCreateCredentialInstruction,
+  getCreateSchemaInstruction,
+  getChangeAuthorizedSignersInstruction,
+} from "sas-lib";
+import { address } from "@solana/kit";
+import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/signers";
+import { ed25519 } from "@noble/curves/ed25519";
+import * as fs from "fs";
+import * as toml from "toml";
 
 const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
 const ORDER_SEED = Buffer.from("order");
+
+const ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
+  "BBuax7pfatrjWLx2KLNrKopdQz9eLmtDcC93wughEP7F"
+);
+const SAS_PROGRAM_ID = new PublicKey(
+  "22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG"
+);
+
+const anchorToml = toml.parse(
+  fs.readFileSync(`${__dirname}/../Anchor.toml`, "utf-8")
+);
+const cluster = anchorToml.provider.cluster as string;
+const programs = anchorToml.programs[cluster];
+
+const CREDENTIAL_SIGNER_PROGRAM_ID = new PublicKey(
+  programs.credential_signer as string
+);
+const SESSION_REGISTRY_PROGRAM_ID = new PublicKey(
+  programs.session_registry as string
+);
+
+const LOCAL_SIGNER_PRIVATE_KEY =
+  "d05ed43098bc04ee9ad88ef05c94c739346f2c75d20a2b6d031f2c9f4485ed3f";
+const LOCAL_SIGNER_PUBLIC_KEY =
+  "dab0db5df5166f60592dd3ff672773cd949de1b2ed2a643eebd157fbf35cd176";
+
+const SAS_CREDENTIAL_NAME = "bridge_credential";
+const SAS_SCHEMA_NAME = "bridge_schema";
+const SAS_SCHEMA_LAYOUT = new Uint8Array([12]);
+const SAS_SCHEMA_FIELD_NAMES = ["session_address"];
+
+const TEST_SESSION_1 = {
+  address: "000000010100000000000550ddb1afe5",
+  privateKey: "30887543650595e4bbdb728e6e5ea013b6e164023d1678a7be42ec5b74077269",
+};
+const TEST_SESSION_2 = {
+  address: "0000000101000000000005567ca6f18c",
+  privateKey: "3b7777047f9a4bb1318530c1a5b4e695766232139b4565fe9b31d3e5b76c2c77",
+};
+const TEST_SESSION_3 = {
+  address: "00000001010000000000056c3f4f5078",
+  privateKey: "3143d13c996bd71e88927934f3105329ea22ff2635fcdf71654f0c94a631ec62",
+};
+const TEST_SESSION_4 = {
+  address: "00000001010000000000060d81cb6c06",
+  privateKey: "6aff1e98e59ef37b3d9ebeb8fe9669b72cbb9f9936ccfdaafb28138d288f41f6",
+};
+const TEST_SESSION_5 = {
+  address: "000000010100000000000700aaaa0001",
+  privateKey: "0000000000000000000000000000000000000000000000000000000000000001",
+};
 
 const MIN_BRIDGE_AMOUNT = new BN(1_000);
 
@@ -35,6 +110,7 @@ describe("solana-bridge-program", () => {
 
   const program = anchor.workspace.SolanaBridgeProgram as Program<SolanaBridgeProgram>;
   const connection = provider.connection;
+  const admin = (provider.wallet as anchor.Wallet).payer;
 
   const deployer = Keypair.generate();
   const admin1 = Keypair.generate();
@@ -45,9 +121,18 @@ describe("solana-bridge-program", () => {
   const outsider = Keypair.generate();
   let newBridgeAuthority: Keypair;
 
+  const walnMintKeypair = Keypair.generate();
   let walnMint: PublicKey;
   let bridgeConfigPda: PublicKey;
   let mintAuthorityPda: PublicKey;
+
+  let credentialPda: PublicKey;
+  let schemaPda: PublicKey;
+  let programStatePda: PublicKey;
+  let credentialSignerPda: PublicKey;
+  let sessionRegistryPda: PublicKey;
+  let oraclePublicKey: PublicKey;
+  let credentialAuthority: any;
 
   const ENABLE_THRESHOLD = 2;
   const MAX_DIFF_BPS = 500;
@@ -74,16 +159,267 @@ describe("solana-bridge-program", () => {
       program.programId
     );
 
-    walnMint = await createMint(
-      connection,
-      deployer,
-      deployer.publicKey,
-      null,
-      9,
-      undefined,
-      undefined,
-      TOKEN_2022_PROGRAM_ID
+    // ------------------------------------------------------------------
+    // Credential signer PDAs
+    // ------------------------------------------------------------------
+    [programStatePda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("program_state")],
+      CREDENTIAL_SIGNER_PROGRAM_ID
     );
+    [credentialSignerPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("credential_signer")],
+      CREDENTIAL_SIGNER_PROGRAM_ID
+    );
+    [sessionRegistryPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("session_registry")],
+      SESSION_REGISTRY_PROGRAM_ID
+    );
+    oraclePublicKey = new PublicKey(Buffer.from(LOCAL_SIGNER_PUBLIC_KEY, "hex"));
+
+    // ------------------------------------------------------------------
+    // SAS setup: derive PDAs via sas-lib, create credential + schema
+    // ------------------------------------------------------------------
+    credentialAuthority = await createKeyPairSignerFromPrivateKeyBytes(
+      admin.secretKey.slice(0, 32)
+    );
+
+    const [credentialPdaAddr] = await deriveCredentialPda({
+      authority: credentialAuthority.address,
+      name: SAS_CREDENTIAL_NAME,
+    });
+    credentialPda = new PublicKey(credentialPdaAddr);
+
+    const [schemaPdaAddr] = await deriveSchemaPda({
+      credential: credentialPdaAddr,
+      name: SAS_SCHEMA_NAME,
+      version: 1,
+    });
+    schemaPda = new PublicKey(schemaPdaAddr);
+
+    const createCredIx = getCreateCredentialInstruction({
+      payer: credentialAuthority,
+      authority: credentialAuthority,
+      credential: credentialPdaAddr,
+      signers: [credentialAuthority.address],
+      name: SAS_CREDENTIAL_NAME,
+    });
+    await sendAndConfirmTransaction(
+      connection,
+      new Transaction().add(
+        new anchor.web3.TransactionInstruction({
+          keys: [
+            { pubkey: admin.publicKey, isSigner: true, isWritable: true },
+            { pubkey: credentialPda, isSigner: false, isWritable: true },
+            { pubkey: admin.publicKey, isSigner: true, isWritable: false },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+          ],
+          programId: SAS_PROGRAM_ID,
+          data: Buffer.from(createCredIx.data),
+        })
+      ),
+      [admin],
+      { commitment: "confirmed" }
+    );
+
+    const createSchemaIx = getCreateSchemaInstruction({
+      payer: credentialAuthority,
+      authority: credentialAuthority,
+      credential: credentialPdaAddr,
+      schema: schemaPdaAddr,
+      name: SAS_SCHEMA_NAME,
+      description: "Schema for verifying bridge user identity",
+      layout: SAS_SCHEMA_LAYOUT,
+      fieldNames: SAS_SCHEMA_FIELD_NAMES,
+    });
+    await sendAndConfirmTransaction(
+      connection,
+      new Transaction().add(
+        new anchor.web3.TransactionInstruction({
+          keys: [
+            { pubkey: admin.publicKey, isSigner: true, isWritable: true },
+            { pubkey: admin.publicKey, isSigner: true, isWritable: false },
+            { pubkey: credentialPda, isSigner: false, isWritable: false },
+            { pubkey: schemaPda, isSigner: false, isWritable: true },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+          ],
+          programId: new PublicKey(createSchemaIx.programAddress),
+          data: Buffer.from(createSchemaIx.data),
+        })
+      ),
+      [admin],
+      { commitment: "confirmed" }
+    );
+
+    // ------------------------------------------------------------------
+    // Initialize session_registry
+    // ------------------------------------------------------------------
+    const sessionRegistryProgram = new anchor.Program(
+      require("../idl/session_registry.json"),
+      provider
+    );
+    await sessionRegistryProgram.methods
+      .initialize()
+      .accountsStrict({
+        registry: sessionRegistryPda,
+        authority: admin.publicKey,
+        systemProgram: SystemProgram.programId,
+      })
+      .rpc({ commitment: "confirmed" });
+
+    // ------------------------------------------------------------------
+    // Initialize credential_signer program
+    // ------------------------------------------------------------------
+    const eventAuthorityPda = await deriveEventAuthorityAddress();
+    const credentialSignerProgram = new anchor.Program(
+      require("../idl/credential_signer.json"),
+      provider
+    );
+    await credentialSignerProgram.methods
+      .initialize(
+        oraclePublicKey,
+        credentialPda,
+        schemaPda,
+        new PublicKey(eventAuthorityPda),
+        SESSION_REGISTRY_PROGRAM_ID
+      )
+      .accountsStrict({
+        programState: programStatePda,
+        credentialSigner: credentialSignerPda,
+        admin: admin.publicKey,
+        systemProgram: SystemProgram.programId,
+      })
+      .rpc({ commitment: "confirmed" });
+
+    // ------------------------------------------------------------------
+    // Update SAS credential signers to credentialSignerPda
+    // ------------------------------------------------------------------
+    const changeSignerIx = getChangeAuthorizedSignersInstruction({
+      payer: credentialAuthority,
+      authority: credentialAuthority,
+      credential: credentialPdaAddr,
+      signers: [address(credentialSignerPda.toString())],
+    });
+    await sendAndConfirmTransaction(
+      connection,
+      new Transaction().add(
+        new anchor.web3.TransactionInstruction({
+          keys: [
+            { pubkey: admin.publicKey, isSigner: true, isWritable: true },
+            { pubkey: admin.publicKey, isSigner: true, isWritable: false },
+            { pubkey: credentialPda, isSigner: false, isWritable: true },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+          ],
+          programId: new PublicKey(changeSignerIx.programAddress),
+          data: Buffer.from(changeSignerIx.data),
+        })
+      ),
+      [admin],
+      { commitment: "confirmed" }
+    );
+
+    // ------------------------------------------------------------------
+    // Add credentialSignerPda as signer in session_registry
+    // ------------------------------------------------------------------
+    await sessionRegistryProgram.methods
+      .addSigner(credentialSignerPda)
+      .accountsStrict({
+        registry: sessionRegistryPda,
+        authority: admin.publicKey,
+      })
+      .rpc({ commitment: "confirmed" });
+
+    // ------------------------------------------------------------------
+    // Create Token-2022 walnMint with alien_id transfer hook
+    // ------------------------------------------------------------------
+    const extensions = [ExtensionType.TransferHook];
+    const mintLen = getMintLen(extensions);
+    const lamports = await connection.getMinimumBalanceForRentExemption(mintLen);
+
+    await sendAndConfirmTransaction(
+      connection,
+      new Transaction().add(
+        SystemProgram.createAccount({
+          fromPubkey: deployer.publicKey,
+          newAccountPubkey: walnMintKeypair.publicKey,
+          space: mintLen,
+          lamports,
+          programId: TOKEN_2022_PROGRAM_ID,
+        }),
+        createInitializeTransferHookInstruction(
+          walnMintKeypair.publicKey,
+          deployer.publicKey,
+          ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID,
+          TOKEN_2022_PROGRAM_ID
+        ),
+        createInitializeMintInstruction(
+          walnMintKeypair.publicKey,
+          9,
+          deployer.publicKey,
+          null,
+          TOKEN_2022_PROGRAM_ID
+        )
+      ),
+      [deployer, walnMintKeypair],
+      { commitment: "confirmed" }
+    );
+    walnMint = walnMintKeypair.publicKey;
+
+    // ------------------------------------------------------------------
+    // Initialize hook config and extra account meta list
+    // ------------------------------------------------------------------
+    const hookProgram = new anchor.Program(
+      require("../idl/alien_id_transfer_hook.json"),
+      provider
+    );
+    const [hookConfigPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("config"), walnMint.toBuffer()],
+      ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID
+    );
+    await (hookProgram.methods as any)
+      .initializeConfig(credentialPda, schemaPda, SAS_PROGRAM_ID)
+      .accounts({
+        authority: deployer.publicKey,
+        config: hookConfigPda,
+        mint: walnMint,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([deployer])
+      .rpc({ commitment: "confirmed" });
+
+    const [extraAccountMetaListPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("extra-account-metas"), walnMint.toBuffer()],
+      ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID
+    );
+    await (hookProgram.methods as any)
+      .initializeExtraAccountMetaList()
+      .accounts({
+        payer: deployer.publicKey,
+        extraAccountMetaList: extraAccountMetaListPda,
+        mint: walnMint,
+        config: hookConfigPda,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([deployer])
+      .rpc({ commitment: "confirmed" });
+
+    // ------------------------------------------------------------------
+    // Whitelist mintAuthorityPda so vault transfers bypass attestation check
+    // ------------------------------------------------------------------
+    const [whitelistEntryPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("whitelist"), walnMint.toBuffer(), mintAuthorityPda.toBuffer()],
+      ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID
+    );
+    await (hookProgram.methods as any)
+      .addToWhitelist(mintAuthorityPda)
+      .accounts({
+        authority: deployer.publicKey,
+        config: hookConfigPda,
+        whitelistEntry: whitelistEntryPda,
+        mint: walnMint,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([deployer])
+      .rpc({ commitment: "confirmed" });
   });
 
   async function enableMint() {
@@ -116,6 +452,109 @@ describe("solana-bridge-program", () => {
       .accountsPartial({ admin: signer.publicKey })
       .signers([signer])
       .rpc();
+  }
+
+  async function getOracleSignature(
+    session: { address: string; privateKey: string },
+    solanaAddress: string
+  ): Promise<{ signature: Buffer; message: Uint8Array; timestamp: number }> {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const timestampBuffer = Buffer.allocUnsafe(8);
+    timestampBuffer.writeBigInt64LE(BigInt(timestamp), 0);
+    const message = Buffer.concat([
+      Buffer.from(session.address),
+      Buffer.from(solanaAddress),
+      timestampBuffer,
+    ]);
+    const privKeyBytes = Buffer.from(LOCAL_SIGNER_PRIVATE_KEY, "hex");
+    const signature = Buffer.from(ed25519.sign(message, privKeyBytes));
+    return { signature, message, timestamp };
+  }
+
+  async function createAttestationViaCredentialSigner(
+    payerKeypair: Keypair,
+    session: { address: string; privateKey: string },
+    expirySeconds: number = 365 * 24 * 60 * 60
+  ): Promise<PublicKey> {
+    const payerAddressBase58 = payerKeypair.publicKey.toBase58();
+    const credentialPdaAddress = credentialPda.toString() as any;
+    const schemaPdaAddress = schemaPda.toString() as any;
+
+    const [attestationPdaAddress] = await deriveAttestationPda({
+      credential: credentialPdaAddress,
+      schema: schemaPdaAddress,
+      nonce: address(payerAddressBase58),
+    });
+    const attestationPdaKey = new PublicKey(attestationPdaAddress);
+
+    const [sessionPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("session"), Buffer.from(session.address)],
+      SESSION_REGISTRY_PROGRAM_ID
+    );
+    const [solanaPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("solana"), payerKeypair.publicKey.toBuffer()],
+      SESSION_REGISTRY_PROGRAM_ID
+    );
+
+    const {
+      signature: oracleSignature,
+      message: oracleSignatureMessage,
+      timestamp,
+    } = await getOracleSignature(session, payerAddressBase58);
+
+    const expiry = new BN(Math.floor(Date.now() / 1000) + expirySeconds);
+
+    const oracleEd25519Instruction =
+      anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+        publicKey: oraclePublicKey.toBuffer(),
+        message: oracleSignatureMessage,
+        signature: oracleSignature,
+      });
+
+    const credentialSignerProgram = new anchor.Program(
+      require("../idl/credential_signer.json"),
+      provider
+    );
+
+    const createAttestationInstruction = await credentialSignerProgram.methods
+      .createAttestation(
+        session.address,
+        Array.from(oracleSignature),
+        expiry,
+        new BN(timestamp)
+      )
+      .accountsStrict({
+        programState: programStatePda,
+        credentialSigner: credentialSignerPda,
+        payer: payerKeypair.publicKey,
+        credential: credentialPda,
+        schema: schemaPda,
+        attestation: attestationPdaKey,
+        systemProgram: SystemProgram.programId,
+        attestationProgram: SAS_PROGRAM_ID,
+        instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+        sessionRegistryProgram: SESSION_REGISTRY_PROGRAM_ID,
+        sessionRegistry: sessionRegistryPda,
+        sessionEntry: sessionPda,
+        solanaEntry: solanaPda,
+      })
+      .instruction();
+
+    const tx = new Transaction().add(
+      oracleEd25519Instruction,
+      createAttestationInstruction
+    );
+    tx.feePayer = admin.publicKey;
+    const { blockhash } = await connection.getLatestBlockhash();
+    tx.recentBlockhash = blockhash;
+
+    await sendAndConfirmTransaction(connection, tx, [admin, payerKeypair], {
+      commitment: "confirmed",
+      skipPreflight: false,
+      maxRetries: 5,
+    });
+
+    return attestationPdaKey;
   }
 
   describe("initialize", () => {
@@ -1413,6 +1852,8 @@ describe("solana-bridge-program", () => {
         .signers([activeAuthority])
         .rpc();
 
+      await createAttestationViaCredentialSigner(bridgeUser, TEST_SESSION_1);
+
       alienAddress = Array.from(Buffer.alloc(32).fill(0xab));
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -1666,6 +2107,8 @@ describe("solana-bridge-program", () => {
         .signers([activeAuthority])
         .rpc();
 
+      await createAttestationViaCredentialSigner(executeUser, TEST_SESSION_2);
+
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       orderId = configBefore.nextOrderId;
 
@@ -1860,6 +2303,9 @@ describe("solana-bridge-program", () => {
         .signers([activeAuthority])
         .rpc();
 
+      await createAttestationViaCredentialSigner(cancelUser, TEST_SESSION_3);
+      await createAttestationViaCredentialSigner(ataLivenessUser, TEST_SESSION_4);
+
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       orderId = configBefore.nextOrderId;
 
@@ -1915,6 +2361,7 @@ describe("solana-bridge-program", () => {
       ).amount;
       const senderLamportsBefore = await connection.getBalance(cancelUser.publicKey, "confirmed");
 
+      const hookAccountsCancel = await buildHookAccounts(connection, mintAuthorityPda, walnMint);
       const sig = await program.methods
         .cancelOrder(orderId)
         .accountsPartial({
@@ -1924,6 +2371,7 @@ describe("solana-bridge-program", () => {
           senderTokenAccount: cancelUserAta,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsCancel)
         .signers([activeAuthority])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
@@ -1977,6 +2425,7 @@ describe("solana-bridge-program", () => {
       }
       assert.isFalse(ataExists, "ATA must be closed before cancel");
 
+      const hookAccountsAtaCancel = await buildHookAccounts(connection, mintAuthorityPda, walnMint);
       const sig = await program.methods
         .cancelOrder(ataLivenessOrderId)
         .accountsPartial({
@@ -1986,6 +2435,7 @@ describe("solana-bridge-program", () => {
           senderTokenAccount: ataLivenessUserAta,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsAtaCancel)
         .signers([activeAuthority])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
@@ -2035,6 +2485,8 @@ describe("solana-bridge-program", () => {
         .signers([currentAuthority])
         .rpc();
 
+      await createAttestationViaCredentialSigner(tbUser, TEST_SESSION_5);
+
       const configBeforeBridge = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const tbOrderId = configBeforeBridge.nextOrderId;
 
@@ -2053,6 +2505,7 @@ describe("solana-bridge-program", () => {
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const totalBurnedBefore = configBefore.totalBurned;
 
+      const hookAccountsTbCancel = await buildHookAccounts(connection, mintAuthorityPda, walnMint);
       await program.methods
         .cancelOrder(tbOrderId)
         .accountsPartial({
@@ -2062,6 +2515,7 @@ describe("solana-bridge-program", () => {
           senderTokenAccount: tbAta,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
+        .remainingAccounts(hookAccountsTbCancel)
         .signers([currentAuthority])
         .rpc();
 
