@@ -33,11 +33,13 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("\n=== Bridge Program State ===\n");
     println!("Program ID:            {}", program_id);
     println!("Bridge Config:         {}", bridge_config_pubkey);
-    println!("Mint Paused:           {}", config.mint_paused);
-    println!("Burn Paused:           {}", config.burn_paused);
+    println!("Mint Authority:        {}", mint_authority);
+    println!("Mint Authority Bump:   {}", config.mint_authority_bump);
     println!("WALN Mint:             {}", config.waln_mint);
     println!("Bridge Authority:      {}", config.bridge_authority);
-    println!("Mint Authority:        {}", mint_authority);
+    println!("Mint Paused:           {}", config.mint_paused);
+    println!("Burn Paused:           {}", config.burn_paused);
+
     println!("\n--- Admins ---");
     for (i, admin) in config.admins.iter().enumerate() {
         println!(
@@ -52,6 +54,12 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
 
     println!("\n--- Config ---");
     println!("Enable Threshold:      {}/{}", config.enable_threshold, NUM_ADMINS);
+    println!(
+        "Min Bridge Amount:     {} ({:.6} WALN)",
+        config.min_bridge_amount,
+        config.min_bridge_amount as f64 / 1e9
+    );
+    println!("Next Order ID:         {}", config.next_order_id);
 
     println!("\n--- Balances ---");
     println!(
@@ -65,44 +73,48 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         config.total_burned as f64 / 1e9
     );
 
-    println!("\n--- Rate Limiter ---");
+    println!("\n--- Rate Limiter (Slot-based) ---");
     if config.max_amount_per_slots > 0 {
         println!(
-            "Slot-based Limit:      {} ({:.6} WALN) per {} slots",
+            "Max Amount Per Slots:  {} ({:.6} WALN)",
             config.max_amount_per_slots,
             config.max_amount_per_slots as f64 / 1e9,
-            config.slot_window,
-        );
-        println!(
-            "  Current Window:      minted {} of {} (window start slot: {})",
-            config.slot_window_minted,
-            config.max_amount_per_slots,
-            config.slot_window_start,
         );
     } else {
-        println!("Slot-based Limit:      disabled");
+        println!("Max Amount Per Slots:  disabled (0)");
     }
+    println!("Slot Window:           {} slots", config.slot_window);
+    println!("Slot Window Start:     {}", config.slot_window_start);
+    println!(
+        "Slot Window Minted:    {} ({:.6} WALN)",
+        config.slot_window_minted,
+        config.slot_window_minted as f64 / 1e9,
+    );
+
+    println!("\n--- Rate Limiter (Time-based) ---");
     if config.max_amount_per_seconds > 0 {
         println!(
-            "Time-based Limit:      {} ({:.6} WALN) per {} seconds",
+            "Max Amount Per Secs:   {} ({:.6} WALN)",
             config.max_amount_per_seconds,
             config.max_amount_per_seconds as f64 / 1e9,
-            config.time_window,
-        );
-        println!(
-            "  Current Window:      minted {} of {} (window start: {} unix)",
-            config.time_window_minted,
-            config.max_amount_per_seconds,
-            config.time_window_start,
         );
     } else {
-        println!("Time-based Limit:      disabled");
+        println!("Max Amount Per Secs:   disabled (0)");
     }
+    println!("Time Window:           {} seconds", config.time_window);
+    println!("Time Window Start:     {} unix", config.time_window_start);
+    println!(
+        "Time Window Minted:    {} ({:.6} WALN)",
+        config.time_window_minted,
+        config.time_window_minted as f64 / 1e9,
+    );
 
+    println!("\n--- Pending Config Vote ---");
     if config.pending_config_hash != [0u8; 32] {
-        println!("\n--- Pending Config Vote ---");
         let hash_hex: String = config.pending_config_hash.iter().map(|b| format!("{:02x}", b)).collect();
         println!("Pending Config Hash:   {}", hash_hex);
+    } else {
+        println!("Pending Config Hash:   none");
     }
 
     Ok(())
