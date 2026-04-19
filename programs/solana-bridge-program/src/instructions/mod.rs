@@ -1,7 +1,8 @@
 #![allow(ambiguous_glob_reexports)]
 
 pub mod initialize;
-pub mod mint_waln;
+pub mod redeem_voucher;
+pub mod close_expired_voucher;
 pub mod disable;
 pub mod vote_enable;
 pub mod update_config;
@@ -11,7 +12,8 @@ pub mod cancel_order;
 pub mod revoke_config_vote;
 
 pub use initialize::*;
-pub use mint_waln::*;
+pub use redeem_voucher::*;
+pub use close_expired_voucher::*;
 pub use disable::*;
 pub use vote_enable::*;
 pub use update_config::*;

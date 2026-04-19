@@ -4,7 +4,7 @@ use anchor_lang::solana_program::system_program;
 use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
-    instructions::update_config::UpdateConfigParams,
+    instructions::update_config::{UpdateConfigParams, ReplaceAdmin},
     state::{BridgeConfig, BridgeOrder, PauseTarget},
 };
 use std::sync::Arc;
@@ -37,6 +37,7 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("Mint Authority Bump:   {}", config.mint_authority_bump);
     println!("WALN Mint:             {}", config.waln_mint);
     println!("Bridge Authority:      {}", config.bridge_authority);
+    println!("Frame Pubkey:          {}", config.frame_pubkey);
     println!("Mint Paused:           {}", config.mint_paused);
     println!("Burn Paused:           {}", config.burn_paused);
 
@@ -127,6 +128,11 @@ pub fn handle_initialize(
     enable_threshold: u8,
     bridge_authority: Pubkey,
     min_bridge_amount: u64,
+    frame_pubkey: Pubkey,
+    max_amount_per_slots: u64,
+    slot_window: u64,
+    max_amount_per_seconds: u64,
+    time_window: i64,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -139,6 +145,7 @@ pub fn handle_initialize(
     }
     println!("  Enable Threshold:     {}/{}", enable_threshold, NUM_ADMINS);
     println!("  Bridge Authority:     {}", bridge_authority);
+    println!("  Frame Pubkey:         {}", frame_pubkey);
     println!(
         "  Min Bridge Amount:    {} ({:.6} WALN)",
         min_bridge_amount,
@@ -161,6 +168,11 @@ pub fn handle_initialize(
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
+                frame_pubkey,
+                max_amount_per_slots,
+                slot_window,
+                max_amount_per_seconds,
+                time_window,
             },
         })
         .send()?;
@@ -219,7 +231,9 @@ pub fn handle_vote_update_config(
     program: &Program<Arc<Keypair>>,
     enable_threshold: Option<u8>,
     bridge_authority: Option<Pubkey>,
-    new_admins: Option<[Pubkey; NUM_ADMINS]>,
+    frame_pubkey: Option<Pubkey>,
+    replace_admin_index: Option<u8>,
+    replace_admin_pubkey: Option<Pubkey>,
     max_amount_per_slots: Option<u64>,
     slot_window: Option<u64>,
     max_amount_per_seconds: Option<u64>,
@@ -236,10 +250,11 @@ pub fn handle_vote_update_config(
     if let Some(v) = bridge_authority {
         println!("  bridge_authority:     {}", v);
     }
-    if let Some(admins) = &new_admins {
-        for (i, admin) in admins.iter().enumerate() {
-            println!("  new admin {}:          {}", i + 1, admin);
-        }
+    if let Some(v) = frame_pubkey {
+        println!("  frame_pubkey:         {}", v);
+    }
+    if let (Some(idx), Some(pk)) = (replace_admin_index, replace_admin_pubkey) {
+        println!("  replace_admin:        index={}, pubkey={}", idx, pk);
     }
     if let Some(v) = max_amount_per_slots {
         println!("  max_amount_per_slots: {} ({:.6} WALN)", v, v as f64 / 1e9);
@@ -257,10 +272,17 @@ pub fn handle_vote_update_config(
         println!("  min_bridge_amount:    {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
 
+    let replace_admin = match (replace_admin_index, replace_admin_pubkey) {
+        (Some(index), Some(new_pubkey)) => Some(ReplaceAdmin { index, new_pubkey }),
+        (None, None) => None,
+        _ => return Err(anyhow!("Both --replace-admin-index and --replace-admin-pubkey must be provided together")),
+    };
+
     let params = UpdateConfigParams {
         enable_threshold,
         bridge_authority,
-        admins: new_admins,
+        frame_pubkey,
+        replace_admin,
         max_amount_per_slots,
         slot_window,
         max_amount_per_seconds,
@@ -275,54 +297,6 @@ pub fn handle_vote_update_config(
             bridge_config,
         })
         .args(solana_bridge_program::instruction::VoteUpdateConfig { params })
-        .send()?;
-
-    println!("Transaction successful: {}", tx);
-    Ok(())
-}
-
-pub fn handle_mint_waln(
-    program: &Program<Arc<Keypair>>,
-    recipient: Pubkey,
-    amount: u64,
-) -> Result<()> {
-    let program_id = program.id();
-    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
-    let (mint_authority, _) = get_mint_authority_address(&program_id);
-
-    let config: BridgeConfig = program
-        .account::<BridgeConfig>(bridge_config_pubkey)
-        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
-
-    let waln_mint = config.waln_mint;
-
-    let recipient_token_account =
-        anchor_spl::associated_token::get_associated_token_address_with_program_id(
-            &recipient,
-            &waln_mint,
-            &anchor_spl::token_2022::ID,
-        );
-
-    println!(
-        "Minting {} WALN to recipient: {}",
-        amount as f64 / 1e9,
-        recipient
-    );
-    println!("  WALN Mint:            {}", waln_mint);
-    println!("  Recipient ATA:        {}", recipient_token_account);
-
-    let tx = program
-        .request()
-        .accounts(solana_bridge_program::accounts::MintWaln {
-            bridge_authority: program.payer(),
-            bridge_config: bridge_config_pubkey,
-            waln_mint,
-            recipient_token_account,
-            recipient,
-            mint_authority,
-            token_program: anchor_spl::token_2022::ID,
-        })
-        .args(solana_bridge_program::instruction::MintWaln { amount })
         .send()?;
 
     println!("Transaction successful: {}", tx);

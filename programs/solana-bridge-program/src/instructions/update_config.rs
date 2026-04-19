@@ -2,18 +2,26 @@ use anchor_lang::prelude::*;
 use solana_sha256_hasher::hashv;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
+use crate::events::{FramePubkeyUpdated, AdminReplaced};
 use crate::state::BridgeConfig;
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct ReplaceAdmin {
+    pub index: u8,
+    pub new_pubkey: Pubkey,
+}
 
 #[derive(AnchorSerialize, AnchorDeserialize)]
 pub struct UpdateConfigParams {
     pub enable_threshold: Option<u8>,
     pub bridge_authority: Option<Pubkey>,
-    pub admins: Option<[Pubkey; NUM_ADMINS]>,
     pub max_amount_per_slots: Option<u64>,
     pub slot_window: Option<u64>,
     pub max_amount_per_seconds: Option<u64>,
     pub time_window: Option<i64>,
     pub min_bridge_amount: Option<u64>,
+    pub frame_pubkey: Option<Pubkey>,
+    pub replace_admin: Option<ReplaceAdmin>,
 }
 
 #[derive(Accounts)]
@@ -46,6 +54,17 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
 
     require!(!config.config_votes[admin_index], BridgeError::AlreadyVoted);
 
+    if let Some(replace) = &params.replace_admin {
+        require!(
+            (replace.index as usize) < NUM_ADMINS,
+            BridgeError::InvalidAdminIndex
+        );
+        require!(
+            admin_index != replace.index as usize,
+            BridgeError::ReplacedAdminCannotVote
+        );
+    }
+
     if let Some(threshold) = params.enable_threshold {
         require!(
             threshold >= 2 && threshold <= NUM_ADMINS as u8,
@@ -55,16 +74,14 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
     if let Some(authority) = params.bridge_authority {
         require!(authority != Pubkey::default(), BridgeError::InvalidPubkey);
     }
-    if let Some(admins) = params.admins {
-        for i in 0..NUM_ADMINS {
-            require!(admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
-            for j in (i + 1)..NUM_ADMINS {
-                require!(admins[i] != admins[j], BridgeError::DuplicateAdmin);
-            }
-        }
-    }
     if let Some(time_window) = params.time_window {
         require!(time_window >= 0, BridgeError::InvalidParam);
+    }
+    if let Some(fp) = params.frame_pubkey {
+        require!(fp != Pubkey::default(), BridgeError::InvalidFramePubkey);
+    }
+    if let Some(replace) = &params.replace_admin {
+        require!(replace.new_pubkey != Pubkey::default(), BridgeError::InvalidPubkey);
     }
 
     let params_hash = compute_params_hash(&params)?;
@@ -89,9 +106,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         if let Some(authority) = params.bridge_authority {
             config.bridge_authority = authority;
         }
-        if let Some(admins) = params.admins {
-            config.admins = admins;
-        }
         if let Some(max_amount_per_slots) = params.max_amount_per_slots {
             config.max_amount_per_slots = max_amount_per_slots;
             config.slot_window_start = 0;
@@ -112,7 +126,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
             config.time_window_start = 0;
             config.time_window_minted = 0;
         }
-
         if let Some(min_bridge_amount) = params.min_bridge_amount {
             config.min_bridge_amount = min_bridge_amount;
         }
@@ -122,6 +135,35 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         }
         if config.max_amount_per_seconds > 0 {
             require!(config.time_window > 0, BridgeError::InvalidRateLimitConfig);
+        }
+
+        if let Some(fp) = params.frame_pubkey {
+            let old_pubkey = config.frame_pubkey;
+            config.frame_pubkey = fp;
+            emit!(FramePubkeyUpdated { old_pubkey, new_pubkey: fp });
+        }
+
+        if let Some(replace) = &params.replace_admin {
+            let idx = replace.index as usize;
+            let new_pk = replace.new_pubkey;
+
+            require!(
+                new_pk != config.bridge_authority,
+                BridgeError::AdminIsBridgeAuthority
+            );
+            for (i, admin) in config.admins.iter().enumerate() {
+                if i != idx {
+                    require!(*admin != new_pk, BridgeError::DuplicateAdmin);
+                }
+            }
+
+            let old_pubkey = config.admins[idx];
+            config.admins[idx] = new_pk;
+            config.config_votes[idx] = false;
+            config.enable_mint_votes[idx] = false;
+            config.enable_burn_votes[idx] = false;
+
+            emit!(AdminReplaced { index: replace.index, old_pubkey, new_pubkey: new_pk });
         }
 
         for admin in &config.admins {

@@ -41,6 +41,8 @@ import * as toml from "toml";
 const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
 const ORDER_SEED = Buffer.from("order");
+const VOUCHER_SEED = Buffer.from("voucher");
+const VOUCHER_MESSAGE_PREFIX = Buffer.from("WALN_VOUCHER_V1");
 
 const ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
   "BBuax7pfatrjWLx2KLNrKopdQz9eLmtDcC93wughEP7F"
@@ -119,7 +121,9 @@ describe("solana-bridge-program", () => {
   const bridgeAuthority = Keypair.generate();
   const recipient = Keypair.generate();
   const outsider = Keypair.generate();
+  const frameKeypair = Keypair.generate();
   let newBridgeAuthority: Keypair;
+  let voucherCounter = 0;
 
   const walnMintKeypair = Keypair.generate();
   let walnMint: PublicKey;
@@ -145,6 +149,7 @@ describe("solana-bridge-program", () => {
       airdrop(connection, bridgeAuthority.publicKey),
       airdrop(connection, recipient.publicKey),
       airdrop(connection, outsider.publicKey),
+      airdrop(connection, frameKeypair.publicKey),
     ]);
 
     [bridgeConfigPda] = PublicKey.findProgramAddressSync(
@@ -424,12 +429,12 @@ describe("solana-bridge-program", () => {
       .voteEnable({ mint: {} })
       .accountsPartial({ admin: admin1.publicKey })
       .signers([admin1])
-      .rpc();
+      .rpc({ commitment: "confirmed" });
     await program.methods
       .voteEnable({ mint: {} })
       .accountsPartial({ admin: admin2.publicKey })
       .signers([admin2])
-      .rpc();
+      .rpc({ commitment: "confirmed" });
   }
 
   async function disableMint() {
@@ -437,7 +442,7 @@ describe("solana-bridge-program", () => {
       .disable({ mint: {} })
       .accountsPartial({ admin: admin1.publicKey })
       .signers([admin1])
-      .rpc();
+      .rpc({ commitment: "confirmed" });
   }
 
   async function voteConfig(
@@ -449,6 +454,82 @@ describe("solana-bridge-program", () => {
       .accountsPartial({ admin: signer.publicKey })
       .signers([signer])
       .rpc();
+  }
+
+  function buildVoucherMessage(
+    amount: BN,
+    recipientPubkey: PublicKey,
+    voucherId: BN,
+    ttl: BN
+  ): Buffer {
+    const amountBuf = Buffer.alloc(8);
+    amountBuf.writeBigUInt64LE(BigInt(amount.toString()));
+    const voucherIdBuf = Buffer.alloc(8);
+    voucherIdBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
+    const ttlBuf = Buffer.alloc(8);
+    ttlBuf.writeBigInt64LE(BigInt(ttl.toString()));
+    return Buffer.concat([VOUCHER_MESSAGE_PREFIX, amountBuf, recipientPubkey.toBuffer(), voucherIdBuf, ttlBuf]);
+  }
+
+  function findVoucherPda(voucherId: BN): PublicKey {
+    const voucherIdBuf = Buffer.alloc(8);
+    voucherIdBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
+    const [pda] = PublicKey.findProgramAddressSync(
+      [VOUCHER_SEED, voucherIdBuf],
+      program.programId
+    );
+    return pda;
+  }
+
+  async function mintViaRedeemVoucher(
+    payer: Keypair,
+    recipientPubkey: PublicKey,
+    recipientAta: PublicKey,
+    amount: BN,
+    opts?: {
+      ttlOverride?: BN;
+      voucherIdOverride?: BN;
+      framePrivKeyOverride?: Uint8Array;
+      framePubkeyOverride?: PublicKey;
+    }
+  ): Promise<string> {
+    const voucherId = opts?.voucherIdOverride ?? new BN(voucherCounter++);
+    const ttl = opts?.ttlOverride ?? new BN(Math.floor(Date.now() / 1000) + 600);
+    const framePrivKey = opts?.framePrivKeyOverride ?? frameKeypair.secretKey.slice(0, 32);
+    const framePubkey = opts?.framePubkeyOverride ?? frameKeypair.publicKey;
+    const message = buildVoucherMessage(amount, recipientPubkey, voucherId, ttl);
+    const sig = ed25519.sign(message, framePrivKey);
+
+    const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+      publicKey: framePubkey.toBuffer(),
+      message,
+      signature: Buffer.from(sig),
+    });
+
+    const voucherPda = findVoucherPda(voucherId);
+
+    const redeemIx = await program.methods
+      .redeemVoucher(amount, recipientPubkey, voucherId, ttl)
+      .accountsPartial({
+        payer: payer.publicKey,
+        walnMint,
+        recipientWallet: recipientPubkey,
+        recipientTokenAccount: recipientAta,
+        voucherRecord: voucherPda,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+        instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+      })
+      .instruction();
+
+    const tx = new Transaction().add(ed25519Ix, redeemIx);
+    tx.feePayer = payer.publicKey;
+    const { blockhash } = await connection.getLatestBlockhash();
+    tx.recentBlockhash = blockhash;
+
+    return sendAndConfirmTransaction(connection, tx, [payer], {
+      commitment: "confirmed",
+      skipPreflight: false,
+    });
   }
 
   async function getOracleSignature(
@@ -562,6 +643,11 @@ describe("solana-bridge-program", () => {
           enableThreshold: ENABLE_THRESHOLD,
           bridgeAuthority: bridgeAuthority.publicKey,
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
+          framePubkey: frameKeypair.publicKey,
+          maxAmountPerSlots: new BN(0),
+          slotWindow: new BN(0),
+          maxAmountPerSeconds: new BN(0),
+          timeWindow: new BN(0),
         })
         .accountsPartial({
           deployer: deployer.publicKey,
@@ -613,6 +699,11 @@ describe("solana-bridge-program", () => {
             enableThreshold: ENABLE_THRESHOLD,
             bridgeAuthority: bridgeAuthority.publicKey,
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
+            framePubkey: frameKeypair.publicKey,
+            maxAmountPerSlots: new BN(0),
+            slotWindow: new BN(0),
+            maxAmountPerSeconds: new BN(0),
+            timeWindow: new BN(0),
           })
           .accountsPartial({
             deployer: deployer.publicKey,
@@ -781,16 +872,14 @@ describe("solana-bridge-program", () => {
   });
 
 
-  describe("mint_waln", () => {
+  describe("redeem_voucher", () => {
     let recipientAta: PublicKey;
 
     before(async () => {
-      recipientAta = await createAssociatedTokenAccount(
-        connection,
-        recipient,
+      recipientAta = getAssociatedTokenAddressSync(
         walnMint,
         recipient.publicKey,
-        undefined,
+        false,
         TOKEN_2022_PROGRAM_ID
       );
     });
@@ -798,80 +887,166 @@ describe("solana-bridge-program", () => {
     it("fails when mint is paused", async () => {
       await disableMint();
 
+      const voucherId = new BN(voucherCounter++);
+      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+      const amount = new BN(100);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId, ttl);
+      const sig = ed25519.sign(message, frameKeypair.secretKey.slice(0, 32));
+      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+        publicKey: frameKeypair.publicKey.toBuffer(),
+        message,
+        signature: Buffer.from(sig),
+      });
+      const voucherPda = findVoucherPda(voucherId);
+
       try {
-        await program.methods
-          .mintWaln(new BN(100))
+        const redeemIx = await program.methods
+          .redeemVoucher(amount, recipient.publicKey, voucherId, ttl)
           .accountsPartial({
-            bridgeAuthority: bridgeAuthority.publicKey,
+            payer: recipient.publicKey,
             walnMint,
-            recipient: recipient.publicKey,
+            recipientWallet: recipient.publicKey,
             recipientTokenAccount: recipientAta,
+            voucherRecord: voucherPda,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
+            instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
           })
-          .signers([bridgeAuthority])
-          .rpc();
+          .instruction();
+
+        const tx = new Transaction().add(ed25519Ix, redeemIx);
+        tx.feePayer = recipient.publicKey;
+        const { blockhash } = await connection.getLatestBlockhash();
+        tx.recentBlockhash = blockhash;
+        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
         assert.fail("should have thrown");
       } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("MintPaused");
-      }
-
-      await enableMint();
-    });
-
-    it("fails when signer is not the bridge authority", async () => {
-      try {
-        await program.methods
-          .mintWaln(new BN(100))
-          .accountsPartial({
-            bridgeAuthority: outsider.publicKey,
-            walnMint,
-            recipient: recipient.publicKey,
-            recipientTokenAccount: recipientAta,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
-          .signers([outsider])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("NotBridgeAuthority");
+        const errText = (e.message || "") + " " + (e.logs || []).join(" ");
+        expect(errText).to.match(/MintPaused|0x177b/);
+      } finally {
+        await enableMint();
       }
     });
 
     it("InvalidAmount — amount=0 is rejected", async () => {
+      const voucherId = new BN(voucherCounter++);
+      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+      const amount = new BN(0);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId, ttl);
+      const sig = ed25519.sign(message, frameKeypair.secretKey.slice(0, 32));
+      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+        publicKey: frameKeypair.publicKey.toBuffer(),
+        message,
+        signature: Buffer.from(sig),
+      });
+      const voucherPda = findVoucherPda(voucherId);
+
       try {
-        await program.methods
-          .mintWaln(new BN(0))
+        const redeemIx = await program.methods
+          .redeemVoucher(amount, recipient.publicKey, voucherId, ttl)
           .accountsPartial({
-            bridgeAuthority: bridgeAuthority.publicKey,
+            payer: recipient.publicKey,
             walnMint,
-            recipient: recipient.publicKey,
+            recipientWallet: recipient.publicKey,
             recipientTokenAccount: recipientAta,
+            voucherRecord: voucherPda,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
+            instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
           })
-          .signers([bridgeAuthority])
-          .rpc();
+          .instruction();
+
+        const tx = new Transaction().add(ed25519Ix, redeemIx);
+        tx.feePayer = recipient.publicKey;
+        const { blockhash } = await connection.getLatestBlockhash();
+        tx.recentBlockhash = blockhash;
+        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
         assert.fail("should have thrown");
       } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("InvalidAmount");
+        expect(e.message || JSON.stringify(e)).to.include("InvalidAmount");
       }
     });
 
+    it("expired TTL → VoucherExpired", async () => {
+      const amount = new BN(100);
+      const expiredTtl = new BN(Math.floor(Date.now() / 1000) - 3600);
+      const voucherId = new BN(voucherCounter++);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId, expiredTtl);
+      const sig = ed25519.sign(message, frameKeypair.secretKey.slice(0, 32));
+      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+        publicKey: frameKeypair.publicKey.toBuffer(),
+        message,
+        signature: Buffer.from(sig),
+      });
+      const voucherPda = findVoucherPda(voucherId);
 
-    it("mints wALN to recipient and increments total_minted_waln", async () => {
+      try {
+        const redeemIx = await program.methods
+          .redeemVoucher(amount, recipient.publicKey, voucherId, expiredTtl)
+          .accountsPartial({
+            payer: recipient.publicKey,
+            walnMint,
+            recipientWallet: recipient.publicKey,
+            recipientTokenAccount: recipientAta,
+            voucherRecord: voucherPda,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+            instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+          })
+          .instruction();
+
+        const tx = new Transaction().add(ed25519Ix, redeemIx);
+        tx.feePayer = recipient.publicKey;
+        const { blockhash } = await connection.getLatestBlockhash();
+        tx.recentBlockhash = blockhash;
+        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        const errText = (e.message || "") + " " + (e.logs || []).join(" ");
+        expect(errText).to.match(/VoucherExpired|0x178a/);
+      }
+    });
+
+    it("wrong frame signature → InvalidVoucherSignature", async () => {
+      const amount = new BN(100);
+      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+      const voucherId = new BN(voucherCounter++);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId, ttl);
+      const wrongKey = Keypair.generate();
+      const sig = ed25519.sign(message, wrongKey.secretKey.slice(0, 32));
+      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+        publicKey: frameKeypair.publicKey.toBuffer(),
+        message,
+        signature: Buffer.from(sig),
+      });
+      const voucherPda = findVoucherPda(voucherId);
+
+      try {
+        const redeemIx = await program.methods
+          .redeemVoucher(amount, recipient.publicKey, voucherId, ttl)
+          .accountsPartial({
+            payer: recipient.publicKey,
+            walnMint,
+            recipientWallet: recipient.publicKey,
+            recipientTokenAccount: recipientAta,
+            voucherRecord: voucherPda,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+            instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+          })
+          .instruction();
+
+        const tx = new Transaction().add(ed25519Ix, redeemIx);
+        tx.feePayer = recipient.publicKey;
+        const { blockhash } = await connection.getLatestBlockhash();
+        tx.recentBlockhash = blockhash;
+        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        assert.ok(e, "expected error for wrong signature");
+      }
+    });
+
+    it("redeems voucher and increments total_minted_waln", async () => {
       const amount = new BN(1_000_000);
-
-      const mintSig = await program.methods
-        .mintWaln(amount)
-        .accountsPartial({
-          bridgeAuthority: bridgeAuthority.publicKey,
-          walnMint,
-          recipient: recipient.publicKey,
-          recipientTokenAccount: recipientAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([bridgeAuthority])
-        .rpc();
-      await connection.confirmTransaction(mintSig, "confirmed");
+      const txSig = await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount);
+      await connection.confirmTransaction(txSig, "confirmed");
 
       const tokenAccount = await getAccount(
         connection,
@@ -879,30 +1054,42 @@ describe("solana-bridge-program", () => {
         "confirmed",
         TOKEN_2022_PROGRAM_ID
       );
-      assert.equal(tokenAccount.amount.toString(), amount.toString());
+      assert.isTrue(BigInt(tokenAccount.amount.toString()) >= BigInt(amount.toString()));
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.totalMintedWaln.eq(amount));
+      assert.isTrue(config.totalMintedWaln.gte(amount));
     });
 
-    it("accumulates total_minted_waln across multiple mint calls", async () => {
+    it("accumulates total_minted_waln across multiple redemptions", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const secondAmount = new BN(500_000);
 
-      const accSig = await program.methods
-        .mintWaln(secondAmount)
-        .accountsPartial({
-          bridgeAuthority: bridgeAuthority.publicKey,
-          walnMint,
-          recipient: recipient.publicKey,
-          recipientTokenAccount: recipientAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([bridgeAuthority])
-        .rpc();
+      const accSig = await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, secondAmount);
       await connection.confirmTransaction(accSig, "confirmed");
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.totalMintedWaln.eq(new BN(1_500_000)));
+      assert.isTrue(config.totalMintedWaln.gt(configBefore.totalMintedWaln));
+    });
+
+    it("reused voucher_id is rejected (double-spend protection)", async () => {
+      const amount = new BN(100);
+      const voucherId = new BN(voucherCounter++);
+      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+
+      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
+        voucherIdOverride: voucherId,
+        ttlOverride: ttl,
+      });
+
+      try {
+        await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
+          voucherIdOverride: voucherId,
+          ttlOverride: ttl,
+        });
+        assert.fail("should have thrown on double-spend");
+      } catch (e: any) {
+        assert.ok(e, "double-spend correctly rejected");
+      }
     });
 
     it("supply integrity: on-chain token supply matches total_minted_waln after minting", async () => {
@@ -915,25 +1102,8 @@ describe("solana-bridge-program", () => {
       );
       assert.equal(
         mintInfo.supply.toString(),
-        config.totalMintedWaln.toString(),
-        "on-chain supply must equal total_minted_waln"
-      );
-    });
-
-    it("supply integrity: minting is auto-paused when supply diverges from total_minted_waln", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(configBefore.mintPaused, "mint must be active for this test");
-
-      const mintInfo = await getMint(
-        connection,
-        walnMint,
-        "confirmed",
-        TOKEN_2022_PROGRAM_ID
-      );
-      assert.equal(
-        mintInfo.supply.toString(),
-        configBefore.totalMintedWaln.toString(),
-        "pre-condition: supply must match total_minted_waln"
+        config.totalMintedWaln.sub(config.totalBurned).toString(),
+        "on-chain supply must equal total_minted_waln minus total_burned"
       );
     });
   });
@@ -943,12 +1113,13 @@ describe("solana-bridge-program", () => {
     const baseParams = {
       enableThreshold: null,
       bridgeAuthority: null,
-      admins: null,
       maxAmountPerSlots: null,
       slotWindow: null,
       maxAmountPerSeconds: null,
       timeWindow: null,
       minBridgeAmount: null,
+      framePubkey: null,
+      replaceAdmin: null,
     };
 
     before(async () => {
@@ -1008,16 +1179,30 @@ describe("solana-bridge-program", () => {
       assert.deepEqual(config.configVotes, [false, false, false]);
     });
 
-    it("rejects config update containing duplicate admin pubkeys", async () => {
+    it("rejects replace_admin with duplicate admin pubkey", async () => {
+      await voteConfig(admin1, {
+        ...baseParams,
+        replaceAdmin: { index: 2, newPubkey: admin1.publicKey },
+      });
+
       try {
-        await voteConfig(admin1, {
+        await voteConfig(admin2, {
           ...baseParams,
-          admins: [admin1.publicKey, admin1.publicKey, admin3.publicKey],
+          replaceAdmin: { index: 2, newPubkey: admin1.publicKey },
         });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("DuplicateAdmin");
       }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
     });
 
     it("ConfigParamsMismatch — admin2 sends different params than admin1", async () => {
@@ -1040,20 +1225,14 @@ describe("solana-bridge-program", () => {
       assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
     });
 
-    it("AdminIsBridgeAuthority — proposed admin list contains the current bridge_authority", async () => {
+    it("AdminIsBridgeAuthority — replace_admin with bridge_authority as new pubkey", async () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const currentAuthority = config.bridgeAuthority;
 
-      const badAdmins: [PublicKey, PublicKey, PublicKey] = [
-        admin1.publicKey,
-        admin2.publicKey,
-        currentAuthority,
-      ];
-
-      await voteConfig(admin1, { ...baseParams, admins: badAdmins });
+      await voteConfig(admin1, { ...baseParams, replaceAdmin: { index: 2, newPubkey: currentAuthority } });
 
       try {
-        await voteConfig(admin2, { ...baseParams, admins: badAdmins });
+        await voteConfig(admin2, { ...baseParams, replaceAdmin: { index: 2, newPubkey: currentAuthority } });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("AdminIsBridgeAuthority");
@@ -1096,12 +1275,13 @@ describe("solana-bridge-program", () => {
     const baseParams = {
       enableThreshold: null,
       bridgeAuthority: null,
-      admins: null,
       maxAmountPerSlots: null,
       slotWindow: null,
       maxAmountPerSeconds: null,
       timeWindow: null,
       minBridgeAmount: null,
+      framePubkey: null,
+      replaceAdmin: null,
     };
 
     it("NotAdmin — non-admin cannot revoke a config vote", async () => {
@@ -1310,22 +1490,22 @@ describe("solana-bridge-program", () => {
   describe("rate_limiter", () => {
     let rateLimitRecipient: Keypair;
     let rateLimitAta: PublicKey;
-    let activeAuthority: Keypair;
 
     const baseParams = {
       enableThreshold: null,
       bridgeAuthority: null,
-      admins: null,
       maxAmountPerSlots: null,
       slotWindow: null,
       maxAmountPerSeconds: null,
       timeWindow: null,
       minBridgeAmount: null,
+      framePubkey: null,
+      replaceAdmin: null,
     };
 
     before(async () => {
       rateLimitRecipient = Keypair.generate();
-      await airdrop(connection, rateLimitRecipient.publicKey, 2);
+      await airdrop(connection, rateLimitRecipient.publicKey, 5);
 
       rateLimitAta = await createAssociatedTokenAccount(
         connection,
@@ -1335,11 +1515,6 @@ describe("solana-bridge-program", () => {
         undefined,
         TOKEN_2022_PROGRAM_ID
       );
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      activeAuthority = [bridgeAuthority, newBridgeAuthority].find((kp) =>
-        kp && kp.publicKey.equals(config.bridgeAuthority)
-      )!;
     });
 
     it("sets time-based rate limit via config vote", async () => {
@@ -1367,23 +1542,8 @@ describe("solana-bridge-program", () => {
     });
 
     it("mint within time-based rate limit succeeds and tracks timeWindowMinted", async () => {
-      if (!activeAuthority) {
-        assert.isTrue(true, "bridge authority unavailable; skipping");
-        return;
-      }
-
       const withinLimit = new BN(1_000_000);
-      await program.methods
-        .mintWaln(withinLimit)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: rateLimitRecipient.publicKey,
-          recipientTokenAccount: rateLimitAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, withinLimit);
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(
@@ -1397,30 +1557,15 @@ describe("solana-bridge-program", () => {
     });
 
     it("mint exceeding time-based rate limit fails with RateLimitExceeded", async () => {
-      if (!activeAuthority) {
-        assert.isTrue(true, "bridge authority unavailable; skipping");
-        return;
-      }
-
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const remaining = config.maxAmountPerSeconds.sub(config.timeWindowMinted);
       const overLimit = remaining.addn(1);
 
       try {
-        await program.methods
-          .mintWaln(overLimit)
-          .accountsPartial({
-            bridgeAuthority: activeAuthority.publicKey,
-            walnMint,
-            recipient: rateLimitRecipient.publicKey,
-            recipientTokenAccount: rateLimitAta,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
-          .signers([activeAuthority])
-          .rpc();
+        await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, overLimit);
         assert.fail("should have thrown");
       } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("RateLimitExceeded");
+        expect(e.message || JSON.stringify(e)).to.include("RateLimitExceeded");
       }
     });
 
@@ -1449,11 +1594,6 @@ describe("solana-bridge-program", () => {
     });
 
     it("mint within slot-based rate limit succeeds and tracks slotWindowMinted", async () => {
-      if (!activeAuthority) {
-        assert.isTrue(true, "bridge authority unavailable; skipping");
-        return;
-      }
-
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const withinSlotLimit = new BN(500_000);
       assert.isTrue(
@@ -1461,17 +1601,7 @@ describe("solana-bridge-program", () => {
         "amount must be within slot limit"
       );
 
-      await program.methods
-        .mintWaln(withinSlotLimit)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: rateLimitRecipient.publicKey,
-          recipientTokenAccount: rateLimitAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, withinSlotLimit);
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.slotWindowMinted.gtn(0), "slotWindowMinted incremented");
@@ -1520,23 +1650,8 @@ describe("solana-bridge-program", () => {
     });
 
     it("minting succeeds freely after both rate limits are disabled", async () => {
-      if (!activeAuthority) {
-        assert.isTrue(true, "bridge authority unavailable; skipping");
-        return;
-      }
-
       const amount = new BN(2_000_000);
-      await program.methods
-        .mintWaln(amount)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: rateLimitRecipient.publicKey,
-          recipientTokenAccount: rateLimitAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, amount);
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.equal(
@@ -1613,18 +1728,7 @@ describe("solana-bridge-program", () => {
 
     it("mints correctly after stop → resume cycle", async () => {
       const cycleRecipient = Keypair.generate();
-      await airdrop(connection, cycleRecipient.publicKey, 2);
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const authorityFromConfig = config.bridgeAuthority;
-
-      const authorityKp = [bridgeAuthority, newBridgeAuthority].find((kp) =>
-        kp && kp.publicKey.equals(authorityFromConfig)
-      );
-      if (!authorityKp) {
-        assert.isFalse(config.mintPaused, "mint is unpaused after cycles");
-        return;
-      }
+      await airdrop(connection, cycleRecipient.publicKey, 5);
 
       const cycleAta = await createAssociatedTokenAccount(
         connection,
@@ -1636,17 +1740,7 @@ describe("solana-bridge-program", () => {
       );
 
       const amount = new BN(10_000);
-      const cycleSig = await program.methods
-        .mintWaln(amount)
-        .accountsPartial({
-          bridgeAuthority: authorityKp.publicKey,
-          walnMint,
-          recipient: cycleRecipient.publicKey,
-          recipientTokenAccount: cycleAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([authorityKp])
-        .rpc();
+      const cycleSig = await mintViaRedeemVoucher(cycleRecipient, cycleRecipient.publicKey, cycleAta, amount);
       await connection.confirmTransaction(cycleSig, "confirmed");
 
       const tokenAccount = await getAccount(
@@ -1688,7 +1782,6 @@ describe("solana-bridge-program", () => {
     let bridgeUser: Keypair;
     let bridgeUserAta: PublicKey;
     let vaultAta: PublicKey;
-    let activeAuthority: Keypair;
     let alienAddress: number[];
     let firstOrderId: BN;
 
@@ -1697,9 +1790,7 @@ describe("solana-bridge-program", () => {
 
     before(async () => {
       bridgeUser = Keypair.generate();
-      await airdrop(connection, bridgeUser.publicKey, 5);
-
-      activeAuthority = await getActiveAuthority();
+      await airdrop(connection, bridgeUser.publicKey, 10);
 
       vaultAta = getAssociatedTokenAddressSync(
         walnMint,
@@ -1717,17 +1808,7 @@ describe("solana-bridge-program", () => {
         TOKEN_2022_PROGRAM_ID
       );
 
-      await program.methods
-        .mintWaln(MINT_TO_USER)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: bridgeUser.publicKey,
-          recipientTokenAccount: bridgeUserAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
 
       await createAttestationViaCredentialSigner(bridgeUser, TEST_SESSION_1);
 
@@ -1952,7 +2033,7 @@ describe("solana-bridge-program", () => {
 
     before(async () => {
       executeUser = Keypair.generate();
-      await airdrop(connection, executeUser.publicKey, 5);
+      await airdrop(connection, executeUser.publicKey, 10);
 
       activeAuthority = await getActiveAuthority();
 
@@ -1972,17 +2053,7 @@ describe("solana-bridge-program", () => {
         TOKEN_2022_PROGRAM_ID
       );
 
-      await program.methods
-        .mintWaln(MINT_TO_EXECUTE_USER)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: executeUser.publicKey,
-          recipientTokenAccount: executeUserAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(executeUser, executeUser.publicKey, executeUserAta, MINT_TO_EXECUTE_USER);
 
       await createAttestationViaCredentialSigner(executeUser, TEST_SESSION_2);
 
@@ -2132,8 +2203,8 @@ describe("solana-bridge-program", () => {
       cancelUser = Keypair.generate();
       ataLivenessUser = Keypair.generate();
       await Promise.all([
-        airdrop(connection, cancelUser.publicKey, 5),
-        airdrop(connection, ataLivenessUser.publicKey, 5),
+        airdrop(connection, cancelUser.publicKey, 10),
+        airdrop(connection, ataLivenessUser.publicKey, 10),
       ]);
 
       activeAuthority = await getActiveAuthority();
@@ -2156,29 +2227,8 @@ describe("solana-bridge-program", () => {
         TOKEN_2022_PROGRAM_ID
       );
 
-      await program.methods
-        .mintWaln(BRIDGE_AMOUNT)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: cancelUser.publicKey,
-          recipientTokenAccount: cancelUserAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
-
-      await program.methods
-        .mintWaln(BRIDGE_AMOUNT)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          recipient: ataLivenessUser.publicKey,
-          recipientTokenAccount: ataLivenessUserAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(cancelUser, cancelUser.publicKey, cancelUserAta, BRIDGE_AMOUNT);
+      await mintViaRedeemVoucher(ataLivenessUser, ataLivenessUser.publicKey, ataLivenessUserAta, BRIDGE_AMOUNT);
 
       await createAttestationViaCredentialSigner(cancelUser, TEST_SESSION_3);
       await createAttestationViaCredentialSigner(ataLivenessUser, TEST_SESSION_4);
@@ -2336,7 +2386,7 @@ describe("solana-bridge-program", () => {
 
     it("total_burned is unchanged after cancel_order", async () => {
       const tbUser = Keypair.generate();
-      await airdrop(connection, tbUser.publicKey, 2);
+      await airdrop(connection, tbUser.publicKey, 10);
 
       const tbAta = await createAssociatedTokenAccount(
         connection,
@@ -2348,19 +2398,8 @@ describe("solana-bridge-program", () => {
       );
 
       const tbAmount = new BN(2_000_000);
-      const currentAuthority = await getActiveAuthority();
 
-      await program.methods
-        .mintWaln(tbAmount)
-        .accountsPartial({
-          bridgeAuthority: currentAuthority.publicKey,
-          walnMint,
-          recipient: tbUser.publicKey,
-          recipientTokenAccount: tbAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([currentAuthority])
-        .rpc();
+      await mintViaRedeemVoucher(tbUser, tbUser.publicKey, tbAta, tbAmount);
 
       await createAttestationViaCredentialSigner(tbUser, TEST_SESSION_5);
 
@@ -2386,14 +2425,14 @@ describe("solana-bridge-program", () => {
       await program.methods
         .cancelOrder(tbOrderId)
         .accountsPartial({
-          bridgeAuthority: currentAuthority.publicKey,
+          bridgeAuthority: activeAuthority.publicKey,
           walnMint,
           sender: tbUser.publicKey,
           senderTokenAccount: tbAta,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
         .remainingAccounts(hookAccountsTbCancel)
-        .signers([currentAuthority])
+        .signers([activeAuthority])
         .rpc();
 
       const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);

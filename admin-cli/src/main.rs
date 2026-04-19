@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
     handle_bridge, handle_cancel_order, handle_disable, handle_execute_order, handle_info,
-    handle_initialize, handle_mint_waln, handle_revoke_config_vote,
+    handle_initialize, handle_revoke_config_vote,
     handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
@@ -54,6 +54,16 @@ enum Commands {
         bridge_authority: String,
         #[arg(long)]
         min_bridge_amount: u64,
+        #[arg(long)]
+        frame_pubkey: String,
+        #[arg(long, default_value = "0")]
+        max_amount_per_slots: u64,
+        #[arg(long, default_value = "0")]
+        slot_window: u64,
+        #[arg(long, default_value = "0")]
+        max_amount_per_seconds: u64,
+        #[arg(long, default_value = "0")]
+        time_window: i64,
     },
     Disable {
         #[arg(long, value_parser = parse_pause_target)]
@@ -69,11 +79,11 @@ enum Commands {
         #[arg(long)]
         bridge_authority: Option<String>,
         #[arg(long)]
-        new_admin1: Option<String>,
+        frame_pubkey: Option<String>,
         #[arg(long)]
-        new_admin2: Option<String>,
+        replace_admin_index: Option<u8>,
         #[arg(long)]
-        new_admin3: Option<String>,
+        replace_admin_pubkey: Option<String>,
         #[arg(long)]
         max_amount_per_slots: Option<u64>,
         #[arg(long)]
@@ -84,10 +94,6 @@ enum Commands {
         time_window: Option<i64>,
         #[arg(long)]
         min_bridge_amount: Option<u64>,
-    },
-    MintWaln {
-        recipient: String,
-        amount: u64,
     },
     ExecuteOrder {
         order_id: u64,
@@ -178,6 +184,11 @@ fn main() -> Result<()> {
             enable_threshold,
             bridge_authority,
             min_bridge_amount,
+            frame_pubkey,
+            max_amount_per_slots,
+            slot_window,
+            max_amount_per_seconds,
+            time_window,
         } => {
             let waln_mint = waln_mint
                 .parse::<Pubkey>()
@@ -194,6 +205,9 @@ fn main() -> Result<()> {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
                 .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))?;
+            let frame_pubkey = frame_pubkey
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid frame_pubkey: {}", e))?;
             handle_initialize(
                 &program,
                 waln_mint,
@@ -201,6 +215,11 @@ fn main() -> Result<()> {
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
+                frame_pubkey,
+                max_amount_per_slots,
+                slot_window,
+                max_amount_per_seconds,
+                time_window,
             )?
         }
         Commands::Disable { target } => handle_disable(&program, target)?,
@@ -208,9 +227,9 @@ fn main() -> Result<()> {
         Commands::VoteUpdateConfig {
             enable_threshold,
             bridge_authority,
-            new_admin1,
-            new_admin2,
-            new_admin3,
+            frame_pubkey,
+            replace_admin_index,
+            replace_admin_pubkey,
             max_amount_per_slots,
             slot_window,
             max_amount_per_seconds,
@@ -220,35 +239,26 @@ fn main() -> Result<()> {
             let bridge_authority = bridge_authority
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
                 .transpose()?;
-
-            let new_admins = match (new_admin1, new_admin2, new_admin3) {
-                (Some(a1), Some(a2), Some(a3)) => {
-                    let a1 = a1.parse::<Pubkey>().map_err(|e| anyhow!("Invalid new_admin1: {}", e))?;
-                    let a2 = a2.parse::<Pubkey>().map_err(|e| anyhow!("Invalid new_admin2: {}", e))?;
-                    let a3 = a3.parse::<Pubkey>().map_err(|e| anyhow!("Invalid new_admin3: {}", e))?;
-                    Some([a1, a2, a3])
-                }
-                (None, None, None) => None,
-                _ => return Err(anyhow!("All three of --new-admin1, --new-admin2, --new-admin3 must be provided together")),
-            };
+            let frame_pubkey = frame_pubkey
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid frame_pubkey: {}", e)))
+                .transpose()?;
+            let replace_admin_pubkey = replace_admin_pubkey
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e)))
+                .transpose()?;
 
             handle_vote_update_config(
                 &program,
                 enable_threshold,
                 bridge_authority,
-                new_admins,
+                frame_pubkey,
+                replace_admin_index,
+                replace_admin_pubkey,
                 max_amount_per_slots,
                 slot_window,
                 max_amount_per_seconds,
                 time_window,
                 min_bridge_amount,
             )?
-        }
-        Commands::MintWaln { recipient, amount } => {
-            let recipient = recipient
-                .parse::<Pubkey>()
-                .map_err(|e| anyhow!("Invalid recipient: {}", e))?;
-            handle_mint_waln(&program, recipient, amount)?
         }
         Commands::ExecuteOrder { order_id } => handle_execute_order(&program, order_id)?,
         Commands::CancelOrder { order_id } => handle_cancel_order(&program, order_id)?,

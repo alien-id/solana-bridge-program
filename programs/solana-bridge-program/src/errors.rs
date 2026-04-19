@@ -52,4 +52,18 @@ pub enum BridgeError {
     InvalidHookAccounts,
     #[msg("Invalid number of transfer hook accounts: expected 8")]
     InvalidHookAccountsCount,
+    #[msg("Invalid voucher signature")]
+    InvalidVoucherSignature,
+    #[msg("Voucher has expired")]
+    VoucherExpired,
+    #[msg("Voucher has already been redeemed")]
+    VoucherAlreadyRedeemed,
+    #[msg("Frame pubkey is not set")]
+    FramePubkeyNotSet,
+    #[msg("Invalid frame pubkey")]
+    InvalidFramePubkey,
+    #[msg("Admin being replaced cannot vote on this proposal")]
+    ReplacedAdminCannotVote,
+    #[msg("Invalid admin index")]
+    InvalidAdminIndex,
 }

@@ -54,3 +54,24 @@ pub struct SupplyMismatchPaused {
     pub on_chain_supply: u64,
     pub expected_supply: u64,
 }
+
+#[event]
+pub struct VoucherRedeemed {
+    pub voucher_id: u64,
+    pub recipient: Pubkey,
+    pub amount: u64,
+    pub total_minted: u64,
+}
+
+#[event]
+pub struct FramePubkeyUpdated {
+    pub old_pubkey: Pubkey,
+    pub new_pubkey: Pubkey,
+}
+
+#[event]
+pub struct AdminReplaced {
+    pub index: u8,
+    pub old_pubkey: Pubkey,
+    pub new_pubkey: Pubkey,
+}

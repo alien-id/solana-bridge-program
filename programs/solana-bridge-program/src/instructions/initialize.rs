@@ -12,6 +12,11 @@ pub struct InitializeParams {
     pub enable_threshold: u8,
     pub bridge_authority: Pubkey,
     pub min_bridge_amount: u64,
+    pub frame_pubkey: Pubkey,
+    pub max_amount_per_slots: u64,
+    pub slot_window: u64,
+    pub max_amount_per_seconds: u64,
+    pub time_window: i64,
 }
 
 #[derive(Accounts)]
@@ -60,6 +65,19 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidParam
     );
 
+    require!(
+        params.frame_pubkey != Pubkey::default(),
+        BridgeError::InvalidFramePubkey
+    );
+
+    if params.max_amount_per_slots > 0 {
+        require!(params.slot_window > 0, BridgeError::InvalidRateLimitConfig);
+    }
+    if params.max_amount_per_seconds > 0 {
+        require!(params.time_window > 0, BridgeError::InvalidRateLimitConfig);
+    }
+    require!(params.time_window >= 0, BridgeError::InvalidParam);
+
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
         require!(
@@ -87,10 +105,10 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.enable_burn_votes = [false; NUM_ADMINS];
     config.config_votes = [false; NUM_ADMINS];
     config.pending_config_hash = [0u8; 32];
-    config.max_amount_per_slots = 0;
-    config.slot_window = 0;
-    config.max_amount_per_seconds = 0;
-    config.time_window = 0;
+    config.max_amount_per_slots = params.max_amount_per_slots;
+    config.slot_window = params.slot_window;
+    config.max_amount_per_seconds = params.max_amount_per_seconds;
+    config.time_window = params.time_window;
     config.slot_window_start = 0;
     config.slot_window_minted = 0;
     config.time_window_start = 0;
@@ -98,6 +116,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.total_burned = 0;
     config.next_order_id = 0;
     config.min_bridge_amount = params.min_bridge_amount;
+    config.frame_pubkey = params.frame_pubkey;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(
