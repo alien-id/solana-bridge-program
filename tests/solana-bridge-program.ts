@@ -1046,7 +1046,7 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("voucher_record stores correct data after redemption", async () => {
+    it("voucher_record PDA exists after redemption (marker account)", async () => {
       const amount = new BN(777_000);
       const voucherId = new BN(voucherCounter++);
       const voucherRecordPda = findVoucherRecordPda(voucherId);
@@ -1055,10 +1055,9 @@ describe("solana-bridge-program", () => {
         voucherIdOverride: voucherId,
       });
 
-      const record = await program.account.voucherRecord.fetch(voucherRecordPda);
-      assert.equal(record.amount.toString(), amount.toString(), "stored amount matches");
-      assert.equal(record.recipient.toBase58(), recipient.publicKey.toBase58(), "stored recipient matches");
-      assert.isTrue(record.redeemedAt.toNumber() > 0, "redeemed_at is set");
+      const accountInfo = await connection.getAccountInfo(voucherRecordPda);
+      assert.isNotNull(accountInfo, "voucher_record PDA must exist after redemption");
+      assert.equal(accountInfo!.data.length, 8, "marker account has only discriminator (8 bytes)");
     });
 
     it("supply integrity: on-chain token supply matches total_minted_waln after minting", async () => {

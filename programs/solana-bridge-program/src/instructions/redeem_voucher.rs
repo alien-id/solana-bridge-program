@@ -52,7 +52,7 @@ pub struct RedeemVoucher<'info> {
     #[account(
         init,
         payer = payer,
-        space = 8 + VoucherRecord::INIT_SPACE,
+        space = 8,
         seeds = [VOUCHER_SEED, &voucher_id.to_le_bytes()],
         bump,
     )]
@@ -239,11 +239,6 @@ pub fn handler(
     if config.max_amount_per_seconds > 0 {
         config.time_window_minted = config.time_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)?;
     }
-
-    let voucher_record = &mut ctx.accounts.voucher_record;
-    voucher_record.amount = amount;
-    voucher_record.recipient = recipient;
-    voucher_record.redeemed_at = now;
 
     let bump = config.mint_authority_bump;
     let seeds: &[&[u8]] = &[MINT_AUTHORITY_SEED, &[bump]];
