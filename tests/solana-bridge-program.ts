@@ -42,8 +42,7 @@ const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
 const ORDER_SEED = Buffer.from("order");
 const VOUCHER_SEED = Buffer.from("voucher");
-const VOUCHER_MESSAGE_PREFIX = Buffer.from("WALN_VOUCHER_V2");
-const DEFAULT_ALIEN_ID = Buffer.from("0101010101010101010101010101010101010101", "hex");
+const VOUCHER_MESSAGE_PREFIX = Buffer.from("WALN_VOUCHER_V3");
 
 const ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
   "BBuax7pfatrjWLx2KLNrKopdQz9eLmtDcC93wughEP7F"
@@ -458,22 +457,20 @@ describe("solana-bridge-program", () => {
   function buildVoucherMessage(
     amount: BN,
     recipientPubkey: PublicKey,
-    nonce: BN,
-    ttl: BN,
-    alienId: Buffer
+    voucherId: BN
   ): Buffer {
     const amountBuf = Buffer.alloc(8);
     amountBuf.writeBigUInt64LE(BigInt(amount.toString()));
-    const nonceBuf = Buffer.alloc(8);
-    nonceBuf.writeBigUInt64LE(BigInt(nonce.toString()));
-    const ttlBuf = Buffer.alloc(8);
-    ttlBuf.writeBigInt64LE(BigInt(ttl.toString()));
-    return Buffer.concat([VOUCHER_MESSAGE_PREFIX, amountBuf, recipientPubkey.toBuffer(), nonceBuf, ttlBuf, alienId]);
+    const voucherIdBuf = Buffer.alloc(8);
+    voucherIdBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
+    return Buffer.concat([VOUCHER_MESSAGE_PREFIX, amountBuf, recipientPubkey.toBuffer(), voucherIdBuf]);
   }
 
-  function findVoucherRecordsPda(alienId: Buffer): PublicKey {
+  function findVoucherRecordPda(voucherId: BN): PublicKey {
+    const idBuf = Buffer.alloc(8);
+    idBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
     const [pda] = PublicKey.findProgramAddressSync(
-      [VOUCHER_SEED, alienId],
+      [VOUCHER_SEED, idBuf],
       program.programId
     );
     return pda;
@@ -484,16 +481,13 @@ describe("solana-bridge-program", () => {
     recipientPubkey: PublicKey,
     recipientAta: PublicKey,
     amount: BN,
-    alienId: Buffer = DEFAULT_ALIEN_ID,
     opts?: {
-      ttlOverride?: BN;
-      nonceOverride?: BN;
+      voucherIdOverride?: BN;
       authorityPrivKeyOverride?: Uint8Array;
       authorityPubkeyOverride?: PublicKey;
     }
   ): Promise<string> {
-    const nonce = opts?.nonceOverride ?? new BN(voucherCounter++);
-    const ttl = opts?.ttlOverride ?? new BN(Math.floor(Date.now() / 1000) + 600);
+    const voucherId = opts?.voucherIdOverride ?? new BN(voucherCounter++);
     let privKey: Uint8Array;
     let pubkey: PublicKey;
     if (opts?.authorityPrivKeyOverride && opts?.authorityPubkeyOverride) {
@@ -504,7 +498,7 @@ describe("solana-bridge-program", () => {
       privKey = activeAuthority.secretKey.slice(0, 32);
       pubkey = activeAuthority.publicKey;
     }
-    const message = buildVoucherMessage(amount, recipientPubkey, nonce, ttl, alienId);
+    const message = buildVoucherMessage(amount, recipientPubkey, voucherId);
     const sig = ed25519.sign(message, privKey);
 
     const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
@@ -513,16 +507,16 @@ describe("solana-bridge-program", () => {
       signature: Buffer.from(sig),
     });
 
-    const voucherRecordsPda = findVoucherRecordsPda(alienId);
+    const voucherRecordPda = findVoucherRecordPda(voucherId);
 
     const redeemIx = await program.methods
-      .redeemVoucher(amount, recipientPubkey, ttl, Array.from(alienId))
+      .redeemVoucher(voucherId, amount, recipientPubkey)
       .accountsPartial({
         payer: payer.publicKey,
         walnMint,
         recipientWallet: recipientPubkey,
         recipientTokenAccount: recipientAta,
-        voucherRecords: voucherRecordsPda,
+        voucherRecord: voucherRecordPda,
         tokenProgram: TOKEN_2022_PROGRAM_ID,
         instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
@@ -892,27 +886,26 @@ describe("solana-bridge-program", () => {
     it("fails when mint is paused", async () => {
       await disableMint();
 
-      const nonce = new BN(voucherCounter++);
-      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+      const voucherId = new BN(voucherCounter++);
       const amount = new BN(100);
-      const message = buildVoucherMessage(amount, recipient.publicKey, nonce, ttl, DEFAULT_ALIEN_ID);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId);
       const sig = ed25519.sign(message, bridgeAuthority.secretKey.slice(0, 32));
       const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
         publicKey: bridgeAuthority.publicKey.toBuffer(),
         message,
         signature: Buffer.from(sig),
       });
-      const voucherRecordsPda = findVoucherRecordsPda(DEFAULT_ALIEN_ID);
+      const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       try {
         const redeemIx = await program.methods
-          .redeemVoucher(amount, recipient.publicKey, ttl, Array.from(DEFAULT_ALIEN_ID))
+          .redeemVoucher(voucherId, amount, recipient.publicKey)
           .accountsPartial({
             payer: recipient.publicKey,
             walnMint,
             recipientWallet: recipient.publicKey,
             recipientTokenAccount: recipientAta,
-            voucherRecords: voucherRecordsPda,
+            voucherRecord: voucherRecordPda,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
             instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
           })
@@ -933,27 +926,26 @@ describe("solana-bridge-program", () => {
     });
 
     it("InvalidAmount — amount=0 is rejected", async () => {
-      const nonce = new BN(voucherCounter++);
-      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+      const voucherId = new BN(voucherCounter++);
       const amount = new BN(0);
-      const message = buildVoucherMessage(amount, recipient.publicKey, nonce, ttl, DEFAULT_ALIEN_ID);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId);
       const sig = ed25519.sign(message, bridgeAuthority.secretKey.slice(0, 32));
       const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
         publicKey: bridgeAuthority.publicKey.toBuffer(),
         message,
         signature: Buffer.from(sig),
       });
-      const voucherRecordsPda = findVoucherRecordsPda(DEFAULT_ALIEN_ID);
+      const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       try {
         const redeemIx = await program.methods
-          .redeemVoucher(amount, recipient.publicKey, ttl, Array.from(DEFAULT_ALIEN_ID))
+          .redeemVoucher(voucherId, amount, recipient.publicKey)
           .accountsPartial({
             payer: recipient.publicKey,
             walnMint,
             recipientWallet: recipient.publicKey,
             recipientTokenAccount: recipientAta,
-            voucherRecords: voucherRecordsPda,
+            voucherRecord: voucherRecordPda,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
             instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
           })
@@ -970,50 +962,10 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("expired TTL → VoucherExpired", async () => {
-      const amount = new BN(100);
-      const expiredTtl = new BN(Math.floor(Date.now() / 1000) - 3600);
-      const nonce = new BN(voucherCounter++);
-      const message = buildVoucherMessage(amount, recipient.publicKey, nonce, expiredTtl, DEFAULT_ALIEN_ID);
-      const sig = ed25519.sign(message, bridgeAuthority.secretKey.slice(0, 32));
-      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
-        publicKey: bridgeAuthority.publicKey.toBuffer(),
-        message,
-        signature: Buffer.from(sig),
-      });
-      const voucherRecordsPda = findVoucherRecordsPda(DEFAULT_ALIEN_ID);
-
-      try {
-        const redeemIx = await program.methods
-          .redeemVoucher(amount, recipient.publicKey, expiredTtl, Array.from(DEFAULT_ALIEN_ID))
-          .accountsPartial({
-            payer: recipient.publicKey,
-            walnMint,
-            recipientWallet: recipient.publicKey,
-            recipientTokenAccount: recipientAta,
-            voucherRecords: voucherRecordsPda,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-            instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
-          })
-          .instruction();
-
-        const tx = new Transaction().add(ed25519Ix, redeemIx);
-        tx.feePayer = recipient.publicKey;
-        const { blockhash } = await connection.getLatestBlockhash();
-        tx.recentBlockhash = blockhash;
-        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        const errText = (e.message || "") + " " + (e.logs || []).join(" ");
-        expect(errText).to.match(/VoucherExpired|0x178a/);
-      }
-    });
-
     it("wrong authority signature → rejected", async () => {
+      const voucherId = new BN(voucherCounter++);
       const amount = new BN(100);
-      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
-      const nonce = new BN(voucherCounter++);
-      const message = buildVoucherMessage(amount, recipient.publicKey, nonce, ttl, DEFAULT_ALIEN_ID);
+      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId);
       const wrongKey = Keypair.generate();
       const sig = ed25519.sign(message, wrongKey.secretKey.slice(0, 32));
       const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
@@ -1021,17 +973,17 @@ describe("solana-bridge-program", () => {
         message,
         signature: Buffer.from(sig),
       });
-      const voucherRecordsPda = findVoucherRecordsPda(DEFAULT_ALIEN_ID);
+      const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       try {
         const redeemIx = await program.methods
-          .redeemVoucher(amount, recipient.publicKey, ttl, Array.from(DEFAULT_ALIEN_ID))
+          .redeemVoucher(voucherId, amount, recipient.publicKey)
           .accountsPartial({
             payer: recipient.publicKey,
             walnMint,
             recipientWallet: recipient.publicKey,
             recipientTokenAccount: recipientAta,
-            voucherRecords: voucherRecordsPda,
+            voucherRecord: voucherRecordPda,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
             instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
           })
@@ -1076,25 +1028,37 @@ describe("solana-bridge-program", () => {
       assert.isTrue(config.totalMintedWaln.gt(configBefore.totalMintedWaln));
     });
 
-    it("reused nonce is rejected (double-spend protection)", async () => {
+    it("reused voucher_id is rejected (double-spend protection)", async () => {
       const amount = new BN(100);
-      const nonce = new BN(voucherCounter++);
-      const ttl = new BN(Math.floor(Date.now() / 1000) + 600);
+      const voucherId = new BN(voucherCounter++);
 
-      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, DEFAULT_ALIEN_ID, {
-        nonceOverride: nonce,
-        ttlOverride: ttl,
+      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
+        voucherIdOverride: voucherId,
       });
 
       try {
-        await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, DEFAULT_ALIEN_ID, {
-          nonceOverride: nonce,
-          ttlOverride: ttl,
+        await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
+          voucherIdOverride: voucherId,
         });
         assert.fail("should have thrown on double-spend");
       } catch (e: any) {
         assert.ok(e, "double-spend correctly rejected");
       }
+    });
+
+    it("voucher_record stores correct data after redemption", async () => {
+      const amount = new BN(777_000);
+      const voucherId = new BN(voucherCounter++);
+      const voucherRecordPda = findVoucherRecordPda(voucherId);
+
+      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
+        voucherIdOverride: voucherId,
+      });
+
+      const record = await program.account.voucherRecord.fetch(voucherRecordPda);
+      assert.equal(record.amount.toString(), amount.toString(), "stored amount matches");
+      assert.equal(record.recipient.toBase58(), recipient.publicKey.toBase58(), "stored recipient matches");
+      assert.isTrue(record.redeemedAt.toNumber() > 0, "redeemed_at is set");
     });
 
     it("supply integrity: on-chain token supply matches total_minted_waln after minting", async () => {
@@ -1110,38 +1074,6 @@ describe("solana-bridge-program", () => {
         config.totalMintedWaln.sub(config.totalBurned).toString(),
         "on-chain supply must equal total_minted_waln minus total_burned"
       );
-    });
-
-    it("expired slots are reused for new vouchers", async () => {
-      const cleanupAlienId = Buffer.from("0202020202020202020202020202020202020202", "hex");
-      const voucherRecordsPda = findVoucherRecordsPda(cleanupAlienId);
-      const amount = new BN(1_000);
-      const shortTtl = new BN(Math.floor(Date.now() / 1000) + 2);
-
-      const nonce1 = new BN(voucherCounter++);
-      const nonce2 = new BN(voucherCounter++);
-
-      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, cleanupAlienId, {
-        nonceOverride: nonce1,
-        ttlOverride: shortTtl,
-      });
-      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, cleanupAlienId, {
-        nonceOverride: nonce2,
-        ttlOverride: shortTtl,
-      });
-
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-
-      const nonce3 = new BN(voucherCounter++);
-      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, cleanupAlienId, {
-        nonceOverride: nonce3,
-      });
-
-      const records = await program.account.alienVoucherRecords.fetch(voucherRecordsPda);
-      const now = Math.floor(Date.now() / 1000);
-      const activeSlots = records.slots.filter((s: any) => s.ttl.toNumber() > now);
-      assert.equal(activeSlots.length, 1, "only the new voucher is active");
-      assert.equal(activeSlots[0].nonce.toString(), nonce3.toString(), "active slot contains nonce3");
     });
   });
 

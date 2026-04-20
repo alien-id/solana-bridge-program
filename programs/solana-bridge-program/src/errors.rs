@@ -54,16 +54,8 @@ pub enum BridgeError {
     InvalidHookAccountsCount,
     #[msg("Invalid voucher signature")]
     InvalidVoucherSignature,
-    #[msg("Voucher has expired")]
-    VoucherExpired,
-    #[msg("Voucher nonce has already been redeemed")]
-    VoucherAlreadyRedeemed,
     #[msg("Admin being replaced cannot vote on this proposal")]
     ReplacedAdminCannotVote,
     #[msg("Invalid admin index")]
     InvalidAdminIndex,
-    #[msg("Insufficient lamports to cover rent increase")]
-    InsufficientFunds,
-    #[msg("All voucher slots are occupied with non-expired entries")]
-    VoucherSlotsExhausted,
 }
