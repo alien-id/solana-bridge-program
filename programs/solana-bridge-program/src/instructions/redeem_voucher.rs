@@ -127,9 +127,9 @@ fn verify_ed25519_ix(
     require!(msg_size == 32, BridgeError::InvalidVoucherSignature);
 
     let expected_digest = hashv(&[
-        &amount.to_le_bytes(),
+        &amount.to_be_bytes(),
         recipient.as_ref(),
-        &voucher_id.to_le_bytes(),
+        &voucher_id.to_be_bytes(),
     ]);
 
     require!(

@@ -461,9 +461,9 @@ describe("solana-bridge-program", () => {
     voucherId: BN
   ): Buffer {
     const amountBuf = Buffer.alloc(8);
-    amountBuf.writeBigUInt64LE(BigInt(amount.toString()));
+    amountBuf.writeBigUInt64BE(BigInt(amount.toString()));
     const voucherIdBuf = Buffer.alloc(8);
-    voucherIdBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
+    voucherIdBuf.writeBigUInt64BE(BigInt(voucherId.toString()));
     const payload = Buffer.concat([amountBuf, recipientPubkey.toBuffer(), voucherIdBuf]);
     return createHash("sha256").update(payload).digest();
   }
