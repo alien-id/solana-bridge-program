@@ -82,19 +82,26 @@ fn verify_ed25519_ix(
 
             require!(data.len() >= 2, BridgeError::InvalidVoucherSignature);
             let num_sigs = u16::from_le_bytes([data[0], data[1]]);
-            require!(num_sigs >= 1, BridgeError::InvalidVoucherSignature);
+            require!(num_sigs == 1, BridgeError::InvalidVoucherSignature);
 
             require!(data.len() >= 16, BridgeError::InvalidVoucherSignature);
 
+            let sig_offset = u16::from_le_bytes([data[2], data[3]]) as usize;
+            let sig_ix_idx = u16::from_le_bytes([data[4], data[5]]);
             let pk_offset = u16::from_le_bytes([data[6], data[7]]) as usize;
             let pk_ix_idx = u16::from_le_bytes([data[8], data[9]]);
             let msg_offset = u16::from_le_bytes([data[10], data[11]]) as usize;
             let msg_size = u16::from_le_bytes([data[12], data[13]]) as usize;
             let msg_ix_idx = u16::from_le_bytes([data[14], data[15]]);
 
+            require!(sig_ix_idx == u16::MAX, BridgeError::InvalidVoucherSignature);
             require!(pk_ix_idx == u16::MAX, BridgeError::InvalidVoucherSignature);
             require!(msg_ix_idx == u16::MAX, BridgeError::InvalidVoucherSignature);
 
+            require!(
+                data.len() >= sig_offset.checked_add(64).ok_or(BridgeError::InvalidVoucherSignature)?,
+                BridgeError::InvalidVoucherSignature
+            );
             require!(
                 data.len() >= pk_offset.checked_add(32).ok_or(BridgeError::InvalidVoucherSignature)?,
                 BridgeError::InvalidVoucherSignature
@@ -181,7 +188,7 @@ pub fn handler(
     let current_slot = clock.slot;
 
     if config.max_amount_per_slots > 0 {
-        if current_slot - config.slot_window_start >= config.slot_window {
+        if current_slot.saturating_sub(config.slot_window_start) >= config.slot_window {
             config.slot_window_start = current_slot;
             config.slot_window_minted = 0;
         }
@@ -194,7 +201,7 @@ pub fn handler(
     }
 
     if config.max_amount_per_seconds > 0 {
-        if now - config.time_window_start >= config.time_window {
+        if now.saturating_sub(config.time_window_start) >= config.time_window {
             config.time_window_start = now;
             config.time_window_minted = 0;
         }
@@ -222,6 +229,7 @@ pub fn handler(
     let voucher_record = &mut ctx.accounts.voucher_record;
     voucher_record.redeemed_at = now;
     voucher_record.ttl = ttl;
+    voucher_record.payer = ctx.accounts.payer.key();
 
     let bump = config.mint_authority_bump;
     let seeds: &[&[u8]] = &[MINT_AUTHORITY_SEED, &[bump]];

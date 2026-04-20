@@ -79,18 +79,18 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, CancelOrder<'info>>, order
     let seeds: &[&[u8]] = &[MINT_AUTHORITY_SEED, &[bump]];
     let signer_seeds: &[&[&[u8]]] = &[seeds];
 
-    let hook_offset: usize;
-    if let Ok(hook_program_id) = get_hook_program_id(&ctx.accounts.waln_mint.to_account_info()) {
-        validate_hook_accounts(
-            &ctx.remaining_accounts[..8],
-            &ctx.accounts.waln_mint.key(),
-            &ctx.accounts.mint_authority.key(),
-            &hook_program_id,
-        )?;
-        hook_offset = 8;
-    } else {
-        hook_offset = 0;
-    }
+    let hook_offset: usize = match get_hook_program_id(&ctx.accounts.waln_mint.to_account_info())? {
+        Some(hook_program_id) => {
+            validate_hook_accounts(
+                &ctx.remaining_accounts[..8],
+                &ctx.accounts.waln_mint.key(),
+                &ctx.accounts.mint_authority.key(),
+                &hook_program_id,
+            )?;
+            8
+        }
+        None => 0,
+    };
 
     let hook_accounts = &ctx.remaining_accounts[..hook_offset];
 

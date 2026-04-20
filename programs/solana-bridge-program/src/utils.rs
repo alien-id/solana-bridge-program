@@ -1,15 +1,18 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::Instruction;
+use anchor_lang::solana_program::program_error::ProgramError;
 use anchor_spl::token_interface::spl_token_2022;
 use spl_token_2022::extension::{BaseStateWithExtensions, StateWithExtensions, transfer_hook::TransferHook};
 use crate::errors::BridgeError;
 
-pub fn get_hook_program_id(mint_info: &AccountInfo) -> Result<Pubkey> {
+pub fn get_hook_program_id(mint_info: &AccountInfo) -> Result<Option<Pubkey>> {
     let data = mint_info.try_borrow_data()?;
     let mint = StateWithExtensions::<spl_token_2022::state::Mint>::unpack(&data)?;
-    let hook = mint.get_extension::<TransferHook>()?;
-    Option::<Pubkey>::from(hook.program_id)
-        .ok_or(BridgeError::InvalidHookAccounts.into())
+    match mint.get_extension::<TransferHook>() {
+        Ok(hook) => Ok(Option::<Pubkey>::from(hook.program_id)),
+        Err(ProgramError::InvalidAccountData) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub fn validate_hook_accounts(
@@ -25,6 +28,7 @@ pub fn validate_hook_accounts(
         hook_program_id,
     );
     require!(remaining[0].key() == expected_config, BridgeError::InvalidHookAccounts);
+    require!(remaining[0].owner == hook_program_id, BridgeError::InvalidHookAccounts);
 
     let config_data = remaining[0].try_borrow_data()?;
     require!(config_data.len() >= 136, BridgeError::InvalidHookAccounts);
