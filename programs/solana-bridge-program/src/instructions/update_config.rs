@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use solana_sha256_hasher::hashv;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::{FramePubkeyUpdated, AdminReplaced};
+use crate::events::AdminReplaced;
 use crate::state::BridgeConfig;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -20,7 +20,6 @@ pub struct UpdateConfigParams {
     pub max_amount_per_seconds: Option<u64>,
     pub time_window: Option<i64>,
     pub min_bridge_amount: Option<u64>,
-    pub frame_pubkey: Option<Pubkey>,
     pub replace_admin: Option<ReplaceAdmin>,
 }
 
@@ -77,9 +76,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
     if let Some(time_window) = params.time_window {
         require!(time_window >= 0, BridgeError::InvalidParam);
     }
-    if let Some(fp) = params.frame_pubkey {
-        require!(fp != Pubkey::default(), BridgeError::InvalidFramePubkey);
-    }
     if let Some(replace) = &params.replace_admin {
         require!(replace.new_pubkey != Pubkey::default(), BridgeError::InvalidPubkey);
     }
@@ -135,12 +131,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         }
         if config.max_amount_per_seconds > 0 {
             require!(config.time_window > 0, BridgeError::InvalidRateLimitConfig);
-        }
-
-        if let Some(fp) = params.frame_pubkey {
-            let old_pubkey = config.frame_pubkey;
-            config.frame_pubkey = fp;
-            emit!(FramePubkeyUpdated { old_pubkey, new_pubkey: fp });
         }
 
         if let Some(replace) = &params.replace_admin {

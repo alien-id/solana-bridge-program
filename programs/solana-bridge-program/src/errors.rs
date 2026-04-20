@@ -56,16 +56,14 @@ pub enum BridgeError {
     InvalidVoucherSignature,
     #[msg("Voucher has expired")]
     VoucherExpired,
-    #[msg("Voucher has not yet expired")]
-    VoucherNotYetExpired,
-    #[msg("Voucher has already been redeemed")]
+    #[msg("Voucher nonce has already been redeemed")]
     VoucherAlreadyRedeemed,
-    #[msg("Frame pubkey is not set")]
-    FramePubkeyNotSet,
-    #[msg("Invalid frame pubkey")]
-    InvalidFramePubkey,
     #[msg("Admin being replaced cannot vote on this proposal")]
     ReplacedAdminCannotVote,
     #[msg("Invalid admin index")]
     InvalidAdminIndex,
+    #[msg("Insufficient lamports to cover rent increase")]
+    InsufficientFunds,
+    #[msg("All voucher slots are occupied with non-expired entries")]
+    VoucherSlotsExhausted,
 }

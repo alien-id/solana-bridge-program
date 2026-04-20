@@ -33,5 +33,4 @@ pub struct BridgeConfig {
     pub total_burned: u64,
     pub next_order_id: u64,
     pub min_bridge_amount: u64,
-    pub frame_pubkey: Pubkey,
 }

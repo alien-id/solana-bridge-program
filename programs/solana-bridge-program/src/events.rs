@@ -57,16 +57,11 @@ pub struct SupplyMismatchPaused {
 
 #[event]
 pub struct VoucherRedeemed {
-    pub voucher_id: u64,
+    pub nonce: u64,
+    pub alien_id: [u8; 20],
     pub recipient: Pubkey,
     pub amount: u64,
     pub total_minted: u64,
-}
-
-#[event]
-pub struct FramePubkeyUpdated {
-    pub old_pubkey: Pubkey,
-    pub new_pubkey: Pubkey,
 }
 
 #[event]

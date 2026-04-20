@@ -21,10 +21,10 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 
 ### Commands
 - `info` — print bridge config state, balances, admin votes, rate limiter config, and pending config hash
-- `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --min-bridge-amount <AMOUNT> --frame-pubkey <PUBKEY>` — initialize the bridge program (deployer signs)
+- `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --min-bridge-amount <AMOUNT>` — initialize the bridge program (deployer signs)
 - `disable --target <mint|burn>` — pause mint or burn independently; clears all pending enable votes for that target (any admin)
 - `vote-enable --target <mint|burn>` — cast a vote to unpause mint or burn; activates when threshold is reached (any admin)
-- `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--frame-pubkey <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
+- `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
 - `execute-order <ORDER_ID>` — execute (burn) a pending bridge order; fetches order on-chain to resolve sender automatically (bridge authority signs)
 - `cancel-order <ORDER_ID>` — cancel a pending bridge order and return tokens to the original sender (bridge authority signs)
 - `revoke-config-vote` — revoke the caller's own pending `vote-update-config` vote; resets the pending config hash if no votes remain (any admin)
@@ -45,7 +45,7 @@ Both rate limits can be active simultaneously. Either can be disabled independen
 - Show state on devnet:
   - `admin-cli info`
 - Initialize the bridge:
-  - `admin-cli initialize --waln-mint <WALN_MINT> --admin1 <PUBKEY1> --admin2 <PUBKEY2> --admin3 <PUBKEY3> --enable-threshold 2 --bridge-authority <BRIDGE_AUTH> --min-bridge-amount 1000000000 --frame-pubkey <FRAME_PUBKEY>`
+  - `admin-cli initialize --waln-mint <WALN_MINT> --admin1 <PUBKEY1> --admin2 <PUBKEY2> --admin3 <PUBKEY3> --enable-threshold 2 --bridge-authority <BRIDGE_AUTH> --min-bridge-amount 1000000000`
 - Pause minting (any admin):
   - `admin-cli disable --target mint`
 - Pause burning (any admin):

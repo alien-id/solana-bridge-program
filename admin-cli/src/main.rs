@@ -54,8 +54,6 @@ enum Commands {
         bridge_authority: String,
         #[arg(long)]
         min_bridge_amount: u64,
-        #[arg(long)]
-        frame_pubkey: String,
         #[arg(long, default_value = "0")]
         max_amount_per_slots: u64,
         #[arg(long, default_value = "0")]
@@ -78,8 +76,6 @@ enum Commands {
         enable_threshold: Option<u8>,
         #[arg(long)]
         bridge_authority: Option<String>,
-        #[arg(long)]
-        frame_pubkey: Option<String>,
         #[arg(long)]
         replace_admin_index: Option<u8>,
         #[arg(long)]
@@ -184,7 +180,6 @@ fn main() -> Result<()> {
             enable_threshold,
             bridge_authority,
             min_bridge_amount,
-            frame_pubkey,
             max_amount_per_slots,
             slot_window,
             max_amount_per_seconds,
@@ -205,9 +200,6 @@ fn main() -> Result<()> {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
                 .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))?;
-            let frame_pubkey = frame_pubkey
-                .parse::<Pubkey>()
-                .map_err(|e| anyhow!("Invalid frame_pubkey: {}", e))?;
             handle_initialize(
                 &program,
                 waln_mint,
@@ -215,7 +207,6 @@ fn main() -> Result<()> {
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
-                frame_pubkey,
                 max_amount_per_slots,
                 slot_window,
                 max_amount_per_seconds,
@@ -227,7 +218,6 @@ fn main() -> Result<()> {
         Commands::VoteUpdateConfig {
             enable_threshold,
             bridge_authority,
-            frame_pubkey,
             replace_admin_index,
             replace_admin_pubkey,
             max_amount_per_slots,
@@ -239,9 +229,6 @@ fn main() -> Result<()> {
             let bridge_authority = bridge_authority
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
                 .transpose()?;
-            let frame_pubkey = frame_pubkey
-                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid frame_pubkey: {}", e)))
-                .transpose()?;
             let replace_admin_pubkey = replace_admin_pubkey
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e)))
                 .transpose()?;
@@ -250,7 +237,6 @@ fn main() -> Result<()> {
                 &program,
                 enable_threshold,
                 bridge_authority,
-                frame_pubkey,
                 replace_admin_index,
                 replace_admin_pubkey,
                 max_amount_per_slots,

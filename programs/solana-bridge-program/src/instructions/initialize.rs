@@ -12,7 +12,6 @@ pub struct InitializeParams {
     pub enable_threshold: u8,
     pub bridge_authority: Pubkey,
     pub min_bridge_amount: u64,
-    pub frame_pubkey: Pubkey,
     pub max_amount_per_slots: u64,
     pub slot_window: u64,
     pub max_amount_per_seconds: u64,
@@ -65,11 +64,6 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidParam
     );
 
-    require!(
-        params.frame_pubkey != Pubkey::default(),
-        BridgeError::InvalidFramePubkey
-    );
-
     if params.max_amount_per_slots > 0 {
         require!(params.slot_window > 0, BridgeError::InvalidRateLimitConfig);
     }
@@ -116,7 +110,6 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.total_burned = 0;
     config.next_order_id = 0;
     config.min_bridge_amount = params.min_bridge_amount;
-    config.frame_pubkey = params.frame_pubkey;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(

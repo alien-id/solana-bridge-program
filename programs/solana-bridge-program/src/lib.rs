@@ -19,12 +19,8 @@ pub mod solana_bridge_program {
         initialize::handler(ctx, params)
     }
 
-    pub fn redeem_voucher(ctx: Context<RedeemVoucher>, amount: u64, recipient: Pubkey, voucher_id: u64, ttl: i64) -> Result<()> {
-        redeem_voucher::handler(ctx, amount, recipient, voucher_id, ttl)
-    }
-
-    pub fn close_expired_voucher(ctx: Context<CloseExpiredVoucher>, voucher_id: u64) -> Result<()> {
-        close_expired_voucher::handler(ctx, voucher_id)
+    pub fn redeem_voucher(ctx: Context<RedeemVoucher>, amount: u64, recipient: Pubkey, ttl: i64, alien_id: [u8; 20]) -> Result<()> {
+        redeem_voucher::handler(ctx, amount, recipient, ttl, alien_id)
     }
 
     pub fn disable(ctx: Context<Disable>, target: state::PauseTarget) -> Result<()> {

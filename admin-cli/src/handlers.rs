@@ -37,7 +37,6 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("Mint Authority Bump:   {}", config.mint_authority_bump);
     println!("WALN Mint:             {}", config.waln_mint);
     println!("Bridge Authority:      {}", config.bridge_authority);
-    println!("Frame Pubkey:          {}", config.frame_pubkey);
     println!("Mint Paused:           {}", config.mint_paused);
     println!("Burn Paused:           {}", config.burn_paused);
 
@@ -128,7 +127,6 @@ pub fn handle_initialize(
     enable_threshold: u8,
     bridge_authority: Pubkey,
     min_bridge_amount: u64,
-    frame_pubkey: Pubkey,
     max_amount_per_slots: u64,
     slot_window: u64,
     max_amount_per_seconds: u64,
@@ -145,7 +143,6 @@ pub fn handle_initialize(
     }
     println!("  Enable Threshold:     {}/{}", enable_threshold, NUM_ADMINS);
     println!("  Bridge Authority:     {}", bridge_authority);
-    println!("  Frame Pubkey:         {}", frame_pubkey);
     println!(
         "  Min Bridge Amount:    {} ({:.6} WALN)",
         min_bridge_amount,
@@ -168,7 +165,6 @@ pub fn handle_initialize(
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
-                frame_pubkey,
                 max_amount_per_slots,
                 slot_window,
                 max_amount_per_seconds,
@@ -231,7 +227,6 @@ pub fn handle_vote_update_config(
     program: &Program<Arc<Keypair>>,
     enable_threshold: Option<u8>,
     bridge_authority: Option<Pubkey>,
-    frame_pubkey: Option<Pubkey>,
     replace_admin_index: Option<u8>,
     replace_admin_pubkey: Option<Pubkey>,
     max_amount_per_slots: Option<u64>,
@@ -249,9 +244,6 @@ pub fn handle_vote_update_config(
     }
     if let Some(v) = bridge_authority {
         println!("  bridge_authority:     {}", v);
-    }
-    if let Some(v) = frame_pubkey {
-        println!("  frame_pubkey:         {}", v);
     }
     if let (Some(idx), Some(pk)) = (replace_admin_index, replace_admin_pubkey) {
         println!("  replace_admin:        index={}, pubkey={}", idx, pk);
@@ -281,7 +273,6 @@ pub fn handle_vote_update_config(
     let params = UpdateConfigParams {
         enable_threshold,
         bridge_authority,
-        frame_pubkey,
         replace_admin,
         max_amount_per_slots,
         slot_window,
