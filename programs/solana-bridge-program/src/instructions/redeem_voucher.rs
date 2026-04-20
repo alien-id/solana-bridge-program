@@ -1,4 +1,5 @@
 use anchor_lang::prelude::*;
+use solana_sha256_hasher::hashv;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_lang::solana_program::sysvar::instructions::{
     load_current_index_checked, load_instruction_at_checked,
@@ -6,7 +7,7 @@ use anchor_lang::solana_program::sysvar::instructions::{
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS, VOUCHER_SEED, VOUCHER_MESSAGE_PREFIX};
+use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS, VOUCHER_SEED};
 use crate::errors::BridgeError;
 use crate::events::{VoucherRedeemed, SupplyMismatchPaused};
 use crate::state::{BridgeConfig, VoucherRecord};
@@ -67,14 +68,7 @@ pub struct RedeemVoucher<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
-/// Message layout (after prefix):
-///   [0..8]   amount     (u64 le)
-///   [8..40]  recipient  (Pubkey, 32 bytes)
-///   [40..48] voucher_id (u64 le)
-const MSG_AMOUNT_OFF: usize = 0;
-const MSG_RECIPIENT_OFF: usize = 8;
-const MSG_VOUCHER_ID_OFF: usize = 40;
-const MSG_BODY_LEN: usize = 48;
+/// Signed message = SHA-256(amount_le8 || recipient_32 || voucher_id_le8) → 32 bytes
 
 fn verify_ed25519_ix(
     instructions_sysvar: &AccountInfo,
@@ -85,7 +79,6 @@ fn verify_ed25519_ix(
 ) -> Result<()> {
     let current_idx = load_current_index_checked(instructions_sysvar)? as usize;
     require!(current_idx > 0, BridgeError::InvalidVoucherSignature);
-    let expected_msg_len = VOUCHER_MESSAGE_PREFIX.len() + MSG_BODY_LEN;
 
     let ix = load_instruction_at_checked(current_idx - 1, instructions_sysvar)?;
     require!(
@@ -131,31 +124,18 @@ fn verify_ed25519_ix(
         BridgeError::InvalidVoucherSignature
     );
 
-    require!(msg_size == expected_msg_len, BridgeError::InvalidVoucherSignature);
+    require!(msg_size == 32, BridgeError::InvalidVoucherSignature);
 
-    let msg = &data[msg_offset..msg_offset + msg_size];
-
-    require!(
-        &msg[..VOUCHER_MESSAGE_PREFIX.len()] == VOUCHER_MESSAGE_PREFIX,
-        BridgeError::InvalidVoucherSignature
-    );
-
-    let body = &msg[VOUCHER_MESSAGE_PREFIX.len()..];
-
-    let signed_amount = u64::from_le_bytes(
-        body[MSG_AMOUNT_OFF..MSG_AMOUNT_OFF + 8].try_into().unwrap()
-    );
-    require!(signed_amount == amount, BridgeError::InvalidVoucherSignature);
+    let expected_digest = hashv(&[
+        &amount.to_le_bytes(),
+        recipient.as_ref(),
+        &voucher_id.to_le_bytes(),
+    ]);
 
     require!(
-        &body[MSG_RECIPIENT_OFF..MSG_RECIPIENT_OFF + 32] == recipient.as_ref(),
+        &data[msg_offset..msg_offset + 32] == expected_digest.as_ref(),
         BridgeError::InvalidVoucherSignature
     );
-
-    let signed_voucher_id = u64::from_le_bytes(
-        body[MSG_VOUCHER_ID_OFF..MSG_VOUCHER_ID_OFF + 8].try_into().unwrap()
-    );
-    require!(signed_voucher_id == voucher_id, BridgeError::InvalidVoucherSignature);
 
     Ok(())
 }

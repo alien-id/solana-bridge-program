@@ -37,12 +37,13 @@ import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/signers";
 import { ed25519 } from "@noble/curves/ed25519";
 import * as fs from "fs";
 import * as toml from "toml";
+import { createHash } from "crypto";
 
 const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
 const ORDER_SEED = Buffer.from("order");
 const VOUCHER_SEED = Buffer.from("voucher");
-const VOUCHER_MESSAGE_PREFIX = Buffer.from("WALN_VOUCHER_V3");
+
 
 const ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
   "BBuax7pfatrjWLx2KLNrKopdQz9eLmtDcC93wughEP7F"
@@ -463,7 +464,8 @@ describe("solana-bridge-program", () => {
     amountBuf.writeBigUInt64LE(BigInt(amount.toString()));
     const voucherIdBuf = Buffer.alloc(8);
     voucherIdBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
-    return Buffer.concat([VOUCHER_MESSAGE_PREFIX, amountBuf, recipientPubkey.toBuffer(), voucherIdBuf]);
+    const payload = Buffer.concat([amountBuf, recipientPubkey.toBuffer(), voucherIdBuf]);
+    return createHash("sha256").update(payload).digest();
   }
 
   function findVoucherRecordPda(voucherId: BN): PublicKey {
