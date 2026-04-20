@@ -56,6 +56,8 @@ pub enum BridgeError {
     InvalidVoucherSignature,
     #[msg("Voucher has expired")]
     VoucherExpired,
+    #[msg("Voucher has not yet expired")]
+    VoucherNotYetExpired,
     #[msg("Voucher has already been redeemed")]
     VoucherAlreadyRedeemed,
     #[msg("Frame pubkey is not set")]

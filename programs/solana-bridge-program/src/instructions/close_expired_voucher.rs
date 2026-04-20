@@ -28,7 +28,7 @@ pub fn handler(ctx: Context<CloseExpiredVoucher>, _voucher_id: u64) -> Result<()
     let clock = Clock::get()?;
     require!(
         clock.unix_timestamp > ctx.accounts.voucher_record.ttl,
-        BridgeError::VoucherExpired
+        BridgeError::VoucherNotYetExpired
     );
     Ok(())
 }

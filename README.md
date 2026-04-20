@@ -12,7 +12,7 @@ The contract exists as a safety layer: it enforces configurable rate limits on m
 
 - **Standard**: Token-2022 (SPL Token Extensions) with transfer hook support
 - **Mint/Burn authority**: Contract PDA (`mint_authority` seed) — no external authority
-- **Program ID**: `53Z5WTNWvAVPyiwYSDwnwAZSkSuPhiMtknesXxnL5ePi`
+- **Program ID**: `9KpiMGcHaRMhCZFHBKxEor6KY8b7P2bwdHgbjfy2Xcsh`
 
 ### Admin Model
 
