@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-solana_bridge_program = "9KpiMGcHaRMhCZFHBKxEor6KY8b7P2bwdHgbjfy2Xcsh"
+solana_bridge_program = "66Qj8Chff9inPFV9SA54oodjzdJFQnrirDsP2CcpZvq2"
 alien_id_transfer_hook = "BBuax7pfatrjWLx2KLNrKopdQz9eLmtDcC93wughEP7F"
 credential_signer = "GKn6Gu6ZVD4M5s1csUZS2gdUCoWJyy5PcFRtbvNXKV2"
 session_registry = "5pHXF7jCcRDS4672BwpVJyeuYToiGpEnuJBRxLmKemA"

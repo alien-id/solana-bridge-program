@@ -6,8 +6,6 @@ pub enum BridgeError {
     BridgeNotActive,
     #[msg("Unauthorized: signer is not a valid admin")]
     NotAdmin,
-    #[msg("Unauthorized: signer is not the bridge authority")]
-    NotBridgeAuthority,
     #[msg("Invalid enable threshold: must be between 1 and NUM_ADMINS")]
     InvalidThreshold,
     #[msg("Arithmetic overflow")]
@@ -42,16 +40,10 @@ pub enum BridgeError {
     NotPaused,
     #[msg("Amount is below the minimum bridge amount")]
     AmountBelowMinimum,
-    #[msg("Order ID does not match the order account")]
-    InvalidOrderId,
     #[msg("Admin has not voted on the pending config")]
     NotVoted,
     #[msg("Target is already paused")]
     AlreadyPaused,
-    #[msg("Invalid transfer hook accounts")]
-    InvalidHookAccounts,
-    #[msg("Invalid number of transfer hook accounts: expected 8")]
-    InvalidHookAccountsCount,
     #[msg("Invalid voucher signature")]
     InvalidVoucherSignature,
     #[msg("Admin being replaced cannot vote on this proposal")]

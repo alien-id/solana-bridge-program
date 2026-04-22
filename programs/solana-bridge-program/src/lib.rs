@@ -5,11 +5,10 @@ pub mod errors;
 pub mod events;
 pub mod state;
 pub mod instructions;
-pub mod utils;
 
 use instructions::*;
 
-declare_id!("9KpiMGcHaRMhCZFHBKxEor6KY8b7P2bwdHgbjfy2Xcsh");
+declare_id!("66Qj8Chff9inPFV9SA54oodjzdJFQnrirDsP2CcpZvq2");
 
 #[program]
 pub mod solana_bridge_program {
@@ -35,16 +34,8 @@ pub mod solana_bridge_program {
         update_config::handler(ctx, params)
     }
 
-    pub fn bridge<'info>(ctx: Context<'_, '_, '_, 'info, Bridge<'info>>, amount: u64, alien_address: [u8; 16]) -> Result<()> {
+    pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16]) -> Result<()> {
         bridge::handler(ctx, amount, alien_address)
-    }
-
-    pub fn execute_order(ctx: Context<ExecuteOrder>, order_id: u64) -> Result<()> {
-        execute_order::handler(ctx, order_id)
-    }
-
-    pub fn cancel_order<'info>(ctx: Context<'_, '_, '_, 'info, CancelOrder<'info>>, order_id: u64) -> Result<()> {
-        cancel_order::handler(ctx, order_id)
     }
 
     pub fn revoke_config_vote(ctx: Context<RevokeConfigVote>) -> Result<()> {

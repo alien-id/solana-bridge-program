@@ -15,18 +15,15 @@ import {
   getMint,
   getAccount,
   getAssociatedTokenAddressSync,
-  closeAccount,
   ExtensionType,
   getMintLen,
   createInitializeMintInstruction,
   createInitializeTransferHookInstruction,
 } from "@solana/spl-token";
 import { assert, expect } from "chai";
-import { buildHookAccounts } from "../sdk/utils";
 import {
   deriveCredentialPda,
   deriveSchemaPda,
-  deriveAttestationPda,
   deriveEventAuthorityAddress,
   getCreateCredentialInstruction,
   getCreateSchemaInstruction,
@@ -65,8 +62,6 @@ const SESSION_REGISTRY_PROGRAM_ID = new PublicKey(
   programs.session_registry as string
 );
 
-const LOCAL_SIGNER_PRIVATE_KEY =
-  "d05ed43098bc04ee9ad88ef05c94c739346f2c75d20a2b6d031f2c9f4485ed3f";
 const LOCAL_SIGNER_PUBLIC_KEY =
   "dab0db5df5166f60592dd3ff672773cd949de1b2ed2a643eebd157fbf35cd176";
 
@@ -74,27 +69,6 @@ const SAS_CREDENTIAL_NAME = "bridge_credential";
 const SAS_SCHEMA_NAME = "bridge_schema";
 const SAS_SCHEMA_LAYOUT = new Uint8Array([12]);
 const SAS_SCHEMA_FIELD_NAMES = ["session_address"];
-
-const TEST_SESSION_1 = {
-  address: "000000010100000000000550ddb1afe5",
-  privateKey: "30887543650595e4bbdb728e6e5ea013b6e164023d1678a7be42ec5b74077269",
-};
-const TEST_SESSION_2 = {
-  address: "0000000101000000000005567ca6f18c",
-  privateKey: "3b7777047f9a4bb1318530c1a5b4e695766232139b4565fe9b31d3e5b76c2c77",
-};
-const TEST_SESSION_3 = {
-  address: "00000001010000000000056c3f4f5078",
-  privateKey: "3143d13c996bd71e88927934f3105329ea22ff2635fcdf71654f0c94a631ec62",
-};
-const TEST_SESSION_4 = {
-  address: "00000001010000000000060d81cb6c06",
-  privateKey: "6aff1e98e59ef37b3d9ebeb8fe9669b72cbb9f9936ccfdaafb28138d288f41f6",
-};
-const TEST_SESSION_5 = {
-  address: "000000010100000000000700aaaa0001",
-  privateKey: "0000000000000000000000000000000000000000000000000000000000000001",
-};
 
 const MIN_BRIDGE_AMOUNT = new BN(1_000);
 
@@ -403,24 +377,6 @@ describe("solana-bridge-program", () => {
       .signers([deployer])
       .rpc({ commitment: "confirmed" });
 
-    // ------------------------------------------------------------------
-    // Whitelist mintAuthorityPda so vault transfers bypass attestation check
-    // ------------------------------------------------------------------
-    const [whitelistEntryPda] = PublicKey.findProgramAddressSync(
-      [Buffer.from("whitelist"), walnMint.toBuffer(), mintAuthorityPda.toBuffer()],
-      ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID
-    );
-    await (hookProgram.methods as any)
-      .addToWhitelist(mintAuthorityPda)
-      .accounts({
-        authority: deployer.publicKey,
-        config: hookConfigPda,
-        whitelistEntry: whitelistEntryPda,
-        mint: walnMint,
-        systemProgram: SystemProgram.programId,
-      })
-      .signers([deployer])
-      .rpc({ commitment: "confirmed" });
   });
 
   async function enableMint() {
@@ -533,109 +489,6 @@ describe("solana-bridge-program", () => {
       commitment: "confirmed",
       skipPreflight: false,
     });
-  }
-
-  async function getOracleSignature(
-    session: { address: string; privateKey: string },
-    solanaAddress: string
-  ): Promise<{ signature: Buffer; message: Uint8Array; timestamp: number }> {
-    const timestamp = Math.floor(Date.now() / 1000);
-    const timestampBuffer = Buffer.allocUnsafe(8);
-    timestampBuffer.writeBigInt64LE(BigInt(timestamp), 0);
-    const message = Buffer.concat([
-      Buffer.from(session.address),
-      Buffer.from(solanaAddress),
-      timestampBuffer,
-    ]);
-    const privKeyBytes = Buffer.from(LOCAL_SIGNER_PRIVATE_KEY, "hex");
-    const signature = Buffer.from(ed25519.sign(message, privKeyBytes));
-    return { signature, message, timestamp };
-  }
-
-  async function createAttestationViaCredentialSigner(
-    payerKeypair: Keypair,
-    session: { address: string; privateKey: string },
-    expirySeconds: number = 365 * 24 * 60 * 60
-  ): Promise<PublicKey> {
-    const payerAddressBase58 = payerKeypair.publicKey.toBase58();
-    const credentialPdaAddress = credentialPda.toString() as any;
-    const schemaPdaAddress = schemaPda.toString() as any;
-
-    const [attestationPdaAddress] = await deriveAttestationPda({
-      credential: credentialPdaAddress,
-      schema: schemaPdaAddress,
-      nonce: address(payerAddressBase58),
-    });
-    const attestationPdaKey = new PublicKey(attestationPdaAddress);
-
-    const [sessionPda] = PublicKey.findProgramAddressSync(
-      [Buffer.from("session"), Buffer.from(session.address)],
-      SESSION_REGISTRY_PROGRAM_ID
-    );
-    const [solanaPda] = PublicKey.findProgramAddressSync(
-      [Buffer.from("solana"), payerKeypair.publicKey.toBuffer()],
-      SESSION_REGISTRY_PROGRAM_ID
-    );
-
-    const {
-      signature: oracleSignature,
-      message: oracleSignatureMessage,
-      timestamp,
-    } = await getOracleSignature(session, payerAddressBase58);
-
-    const expiry = new BN(Math.floor(Date.now() / 1000) + expirySeconds);
-
-    const oracleEd25519Instruction =
-      anchor.web3.Ed25519Program.createInstructionWithPublicKey({
-        publicKey: oraclePublicKey.toBuffer(),
-        message: oracleSignatureMessage,
-        signature: oracleSignature,
-      });
-
-    const credentialSignerProgram = new anchor.Program(
-      require("../idl/credential_signer.json"),
-      provider
-    );
-
-    const createAttestationInstruction = await credentialSignerProgram.methods
-      .createAttestation(
-        session.address,
-        Array.from(oracleSignature),
-        expiry,
-        new BN(timestamp)
-      )
-      .accountsStrict({
-        programState: programStatePda,
-        credentialSigner: credentialSignerPda,
-        payer: payerKeypair.publicKey,
-        credential: credentialPda,
-        schema: schemaPda,
-        attestation: attestationPdaKey,
-        systemProgram: SystemProgram.programId,
-        attestationProgram: SAS_PROGRAM_ID,
-        instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
-        sessionRegistryProgram: SESSION_REGISTRY_PROGRAM_ID,
-        sessionRegistry: sessionRegistryPda,
-        sessionEntry: sessionPda,
-        solanaEntry: solanaPda,
-      })
-      .instruction();
-
-    const tx = new Transaction().add(
-      oracleEd25519Instruction,
-      createAttestationInstruction
-    );
-    tx.feePayer = admin.publicKey;
-    const { blockhash } = await connection.getLatestBlockhash();
-    tx.recentBlockhash = blockhash;
-
-    await sendAndConfirmTransaction(connection, tx, [admin, payerKeypair], {
-      commitment: "confirmed",
-      skipPreflight: false,
-      maxRetries: 5,
-    });
-
-    return attestationPdaKey;
   }
 
   describe("initialize", () => {
@@ -1751,9 +1604,7 @@ describe("solana-bridge-program", () => {
   describe("bridge", () => {
     let bridgeUser: Keypair;
     let bridgeUserAta: PublicKey;
-    let vaultAta: PublicKey;
     let alienAddress: number[];
-    let firstOrderId: BN;
 
     const MINT_TO_USER = new BN(10_000_000);
     const BRIDGE_AMOUNT = new BN(500_000);
@@ -1761,13 +1612,6 @@ describe("solana-bridge-program", () => {
     before(async () => {
       bridgeUser = Keypair.generate();
       await airdrop(connection, bridgeUser.publicKey, 10);
-
-      vaultAta = getAssociatedTokenAddressSync(
-        walnMint,
-        mintAuthorityPda,
-        true,
-        TOKEN_2022_PROGRAM_ID
-      );
 
       bridgeUserAta = await createAssociatedTokenAccount(
         connection,
@@ -1780,12 +1624,7 @@ describe("solana-bridge-program", () => {
 
       await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
 
-      await createAttestationViaCredentialSigner(bridgeUser, TEST_SESSION_1);
-
       alienAddress = Array.from(Buffer.alloc(16).fill(0xab));
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      firstOrderId = config.nextOrderId;
     });
 
     it("fails when burn is paused", async () => {
@@ -1795,7 +1634,6 @@ describe("solana-bridge-program", () => {
         .signers([admin1])
         .rpc();
 
-      const hookAccountsBurnPaused = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(BRIDGE_AMOUNT, alienAddress)
@@ -1804,7 +1642,6 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
-          .remainingAccounts(hookAccountsBurnPaused)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1825,7 +1662,6 @@ describe("solana-bridge-program", () => {
     });
 
     it("fails with amount = 0 (InvalidAmount)", async () => {
-      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(new BN(0), alienAddress)
@@ -1834,7 +1670,6 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
-          .remainingAccounts(hookAccounts)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1850,7 +1685,6 @@ describe("solana-bridge-program", () => {
         assert.isTrue(true, "minBridgeAmount is already 1; skip sub-1 test");
         return;
       }
-      const hookAccountsTooSmall = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(tooSmall, alienAddress)
@@ -1859,7 +1693,6 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
-          .remainingAccounts(hookAccountsTooSmall)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1869,7 +1702,6 @@ describe("solana-bridge-program", () => {
     });
 
     it("fails with all-zero alien_address (InvalidPubkey)", async () => {
-      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       try {
         await program.methods
           .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16, 0)))
@@ -1878,7 +1710,6 @@ describe("solana-bridge-program", () => {
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
-          .remainingAccounts(hookAccounts)
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1887,7 +1718,7 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("creates BridgeOrder PDA and transfers tokens to vault", async () => {
+    it("atomically burns tokens, creates BridgeOrder PDA, increments total_burned and reduces on-chain supply", async () => {
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const currentOrderId = configBefore.nextOrderId;
       const orderPda = findOrderPda(currentOrderId);
@@ -1895,15 +1726,8 @@ describe("solana-bridge-program", () => {
       const userBalBefore = (
         await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
       ).amount;
+      const mintInfoBefore = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
 
-      let vaultBalBefore = BigInt(0);
-      try {
-        vaultBalBefore = (
-          await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-        ).amount;
-      } catch {}
-
-      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       const sig = await program.methods
         .bridge(BRIDGE_AMOUNT, alienAddress)
         .accountsPartial({
@@ -1911,12 +1735,12 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
-        .remainingAccounts(hookAccounts)
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
 
       const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+
       assert.equal(
         configAfter.nextOrderId.toString(),
         currentOrderId.addn(1).toString(),
@@ -1935,24 +1759,53 @@ describe("solana-bridge-program", () => {
       assert.equal(
         (userBalBefore - userBalAfter).toString(),
         BRIDGE_AMOUNT.toString(),
-        "user balance decreased by BRIDGE_AMOUNT"
+        "user wALN balance decreased by BRIDGE_AMOUNT (tokens burned)"
       );
 
-      const vaultBalAfter = (
-        await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
+      const mintInfoAfter = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
       assert.equal(
-        (vaultBalAfter - vaultBalBefore).toString(),
+        (mintInfoBefore.supply - mintInfoAfter.supply).toString(),
         BRIDGE_AMOUNT.toString(),
-        "vault balance increased by BRIDGE_AMOUNT"
+        "on-chain mint supply decreased by BRIDGE_AMOUNT"
       );
+
+      assert.equal(
+        configAfter.totalBurned.toString(),
+        configBefore.totalBurned.add(BRIDGE_AMOUNT).toString(),
+        "total_burned incremented by BRIDGE_AMOUNT"
+      );
+
+      assert.equal(
+        mintInfoAfter.supply.toString(),
+        configAfter.totalMintedWaln.sub(configAfter.totalBurned).toString(),
+        "on-chain supply equals total_minted - total_burned after bridge"
+      );
+    });
+
+    it("Order PDA persists after bridge (never closed)", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const currentOrderId = configBefore.nextOrderId;
+      const orderPda = findOrderPda(currentOrderId);
+
+      const sig = await program.methods
+        .bridge(BRIDGE_AMOUNT, alienAddress)
+        .accountsPartial({
+          user: bridgeUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([bridgeUser])
+        .rpc();
+      await connection.confirmTransaction(sig, "confirmed");
+
+      const accountInfo = await connection.getAccountInfo(orderPda);
+      assert.isNotNull(accountInfo, "Order PDA must persist indefinitely after bridge");
     });
 
     it("multiple bridge calls each create distinct Order PDAs and increment next_order_id", async () => {
       const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const idBefore = configBefore.nextOrderId;
 
-      const hookAccounts = await buildHookAccounts(connection, bridgeUser.publicKey, walnMint);
       const sig1 = await program.methods
         .bridge(BRIDGE_AMOUNT, alienAddress)
         .accountsPartial({
@@ -1960,7 +1813,6 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
-        .remainingAccounts(hookAccounts)
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig1, "confirmed");
@@ -1972,7 +1824,6 @@ describe("solana-bridge-program", () => {
           walnMint,
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
-        .remainingAccounts(hookAccounts)
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig2, "confirmed");
@@ -1988,429 +1839,6 @@ describe("solana-bridge-program", () => {
       const order2 = await program.account.bridgeOrder.fetch(findOrderPda(idBefore.addn(1)));
       assert.equal(order1.id.toString(), idBefore.toString());
       assert.equal(order2.id.toString(), idBefore.addn(1).toString());
-    });
-  });
-
-  describe("execute_order", () => {
-    let executeUser: Keypair;
-    let executeUserAta: PublicKey;
-    let vaultAta: PublicKey;
-    let activeAuthority: Keypair;
-    let orderId: BN;
-
-    const MINT_TO_EXECUTE_USER = new BN(5_000_000);
-    const BRIDGE_AMOUNT = new BN(1_000_000);
-
-    before(async () => {
-      executeUser = Keypair.generate();
-      await airdrop(connection, executeUser.publicKey, 10);
-
-      activeAuthority = await getActiveAuthority();
-
-      vaultAta = getAssociatedTokenAddressSync(
-        walnMint,
-        mintAuthorityPda,
-        true,
-        TOKEN_2022_PROGRAM_ID
-      );
-
-      executeUserAta = await createAssociatedTokenAccount(
-        connection,
-        executeUser,
-        walnMint,
-        executeUser.publicKey,
-        undefined,
-        TOKEN_2022_PROGRAM_ID
-      );
-
-      await mintViaRedeemVoucher(executeUser, executeUser.publicKey, executeUserAta, MINT_TO_EXECUTE_USER);
-
-      await createAttestationViaCredentialSigner(executeUser, TEST_SESSION_2);
-
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      orderId = configBefore.nextOrderId;
-
-      const hookAccountsExecute = await buildHookAccounts(connection, executeUser.publicKey, walnMint);
-      await program.methods
-        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16).fill(0xcd)))
-        .accountsPartial({
-          user: executeUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsExecute)
-        .signers([executeUser])
-        .rpc();
-    });
-
-    it("fails when called by a non-bridge-authority signer", async () => {
-      try {
-        await program.methods
-          .executeOrder(orderId)
-          .accountsPartial({
-            bridgeAuthority: outsider.publicKey,
-            walnMint,
-            sender: executeUser.publicKey,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
-          .signers([outsider])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("NotBridgeAuthority");
-      }
-    });
-
-    it("fails when burn is paused", async () => {
-      await program.methods
-        .disable({ burn: {} })
-        .accountsPartial({ admin: admin1.publicKey })
-        .signers([admin1])
-        .rpc();
-
-      try {
-        await program.methods
-          .executeOrder(orderId)
-          .accountsPartial({
-            bridgeAuthority: activeAuthority.publicKey,
-            walnMint,
-            sender: executeUser.publicKey,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
-          .signers([activeAuthority])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("BurnPaused");
-      }
-
-      await program.methods
-        .voteEnable({ burn: {} })
-        .accountsPartial({ admin: admin1.publicKey })
-        .signers([admin1])
-        .rpc();
-      await program.methods
-        .voteEnable({ burn: {} })
-        .accountsPartial({ admin: admin2.publicKey })
-        .signers([admin2])
-        .rpc();
-    });
-
-    it("burns vault tokens, increments total_burned, closes order PDA, refunds rent to sender", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const vaultBalBefore = (
-        await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
-      const senderLamportsBefore = await connection.getBalance(executeUser.publicKey, "confirmed");
-
-      const sig = await program.methods
-        .executeOrder(orderId)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          sender: executeUser.publicKey,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .signers([activeAuthority])
-        .rpc();
-      await connection.confirmTransaction(sig, "confirmed");
-
-      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        configAfter.totalBurned.toString(),
-        configBefore.totalBurned.add(BRIDGE_AMOUNT).toString(),
-        "total_burned incremented by order amount"
-      );
-
-      const vaultBalAfter = (
-        await getAccount(connection, vaultAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
-      assert.equal(
-        (vaultBalBefore - vaultBalAfter).toString(),
-        BRIDGE_AMOUNT.toString(),
-        "vault balance decreased by BRIDGE_AMOUNT (tokens burned)"
-      );
-
-      const mintInfo = await getMint(
-        connection,
-        walnMint,
-        "confirmed",
-        TOKEN_2022_PROGRAM_ID
-      );
-      assert.equal(
-        mintInfo.supply.toString(),
-        configAfter.totalMintedWaln.sub(configAfter.totalBurned).toString(),
-        "on-chain supply equals total_minted - total_burned after execute"
-      );
-
-      try {
-        await program.account.bridgeOrder.fetch(findOrderPda(orderId));
-        assert.fail("order PDA should be closed");
-      } catch (e: any) {
-        assert.ok(e, "order PDA no longer exists");
-      }
-
-      const senderLamportsAfter = await connection.getBalance(executeUser.publicKey, "confirmed");
-      assert.isTrue(
-        senderLamportsAfter > senderLamportsBefore,
-        "sender received rent refund when order was closed"
-      );
-    });
-  });
-
-  describe("cancel_order", () => {
-    let cancelUser: Keypair;
-    let cancelUserAta: PublicKey;
-    let ataLivenessUser: Keypair;
-    let ataLivenessUserAta: PublicKey;
-    let activeAuthority: Keypair;
-    let orderId: BN;
-    let ataLivenessOrderId: BN;
-
-    const BRIDGE_AMOUNT = new BN(1_000_000);
-
-    before(async () => {
-      cancelUser = Keypair.generate();
-      ataLivenessUser = Keypair.generate();
-      await Promise.all([
-        airdrop(connection, cancelUser.publicKey, 10),
-        airdrop(connection, ataLivenessUser.publicKey, 10),
-      ]);
-
-      activeAuthority = await getActiveAuthority();
-
-      cancelUserAta = await createAssociatedTokenAccount(
-        connection,
-        cancelUser,
-        walnMint,
-        cancelUser.publicKey,
-        undefined,
-        TOKEN_2022_PROGRAM_ID
-      );
-
-      ataLivenessUserAta = await createAssociatedTokenAccount(
-        connection,
-        ataLivenessUser,
-        walnMint,
-        ataLivenessUser.publicKey,
-        undefined,
-        TOKEN_2022_PROGRAM_ID
-      );
-
-      await mintViaRedeemVoucher(cancelUser, cancelUser.publicKey, cancelUserAta, BRIDGE_AMOUNT);
-      await mintViaRedeemVoucher(ataLivenessUser, ataLivenessUser.publicKey, ataLivenessUserAta, BRIDGE_AMOUNT);
-
-      await createAttestationViaCredentialSigner(cancelUser, TEST_SESSION_3);
-      await createAttestationViaCredentialSigner(ataLivenessUser, TEST_SESSION_4);
-
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      orderId = configBefore.nextOrderId;
-
-      const hookAccountsCancel = await buildHookAccounts(connection, cancelUser.publicKey, walnMint);
-      await program.methods
-        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16).fill(0xef)))
-        .accountsPartial({
-          user: cancelUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsCancel)
-        .signers([cancelUser])
-        .rpc();
-
-      ataLivenessOrderId = orderId.addn(1);
-
-      const hookAccountsAta = await buildHookAccounts(connection, ataLivenessUser.publicKey, walnMint);
-      await program.methods
-        .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16).fill(0xef)))
-        .accountsPartial({
-          user: ataLivenessUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsAta)
-        .signers([ataLivenessUser])
-        .rpc();
-    });
-
-    it("fails when called by a non-bridge-authority signer", async () => {
-      try {
-        await program.methods
-          .cancelOrder(orderId)
-          .accountsPartial({
-            bridgeAuthority: outsider.publicKey,
-            walnMint,
-            sender: cancelUser.publicKey,
-            senderTokenAccount: cancelUserAta,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
-          .signers([outsider])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("NotBridgeAuthority");
-      }
-    });
-
-    it("returns wALN to sender, closes order PDA, refunds rent to sender", async () => {
-      const userBalBefore = (
-        await getAccount(connection, cancelUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
-      const senderLamportsBefore = await connection.getBalance(cancelUser.publicKey, "confirmed");
-
-      const hookAccountsCancel = await buildHookAccounts(connection, mintAuthorityPda, walnMint);
-      const sig = await program.methods
-        .cancelOrder(orderId)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          sender: cancelUser.publicKey,
-          senderTokenAccount: cancelUserAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsCancel)
-        .signers([activeAuthority])
-        .rpc();
-      await connection.confirmTransaction(sig, "confirmed");
-
-      const userBalAfter = (
-        await getAccount(connection, cancelUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
-      assert.equal(
-        (userBalAfter - userBalBefore).toString(),
-        BRIDGE_AMOUNT.toString(),
-        "user received BRIDGE_AMOUNT back"
-      );
-
-      try {
-        await program.account.bridgeOrder.fetch(findOrderPda(orderId));
-        assert.fail("order PDA should be closed");
-      } catch (e: any) {
-        assert.ok(e, "order PDA no longer exists");
-      }
-
-      const senderLamportsAfter = await connection.getBalance(cancelUser.publicKey, "confirmed");
-      assert.isTrue(
-        senderLamportsAfter > senderLamportsBefore,
-        "sender received rent refund when order was closed"
-      );
-    });
-
-    it("ATA liveness: recreates closed sender ATA via init_if_needed and still returns tokens", async () => {
-      const ataBalBefore = (
-        await getAccount(connection, ataLivenessUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
-      assert.equal(ataBalBefore.toString(), "0", "ataLivenessUser bridged all tokens; ATA must be empty");
-
-      const closeSig = await closeAccount(
-        connection,
-        ataLivenessUser,
-        ataLivenessUserAta,
-        ataLivenessUser.publicKey,
-        ataLivenessUser,
-        undefined,
-        undefined,
-        TOKEN_2022_PROGRAM_ID
-      );
-      await connection.confirmTransaction(closeSig, "confirmed");
-
-      let ataExists = true;
-      try {
-        await getAccount(connection, ataLivenessUserAta, "confirmed", TOKEN_2022_PROGRAM_ID);
-      } catch {
-        ataExists = false;
-      }
-      assert.isFalse(ataExists, "ATA must be closed before cancel");
-
-      const hookAccountsAtaCancel = await buildHookAccounts(connection, mintAuthorityPda, walnMint);
-      const sig = await program.methods
-        .cancelOrder(ataLivenessOrderId)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          sender: ataLivenessUser.publicKey,
-          senderTokenAccount: ataLivenessUserAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsAtaCancel)
-        .signers([activeAuthority])
-        .rpc();
-      await connection.confirmTransaction(sig, "confirmed");
-
-      const userBalAfter = (
-        await getAccount(connection, ataLivenessUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
-      ).amount;
-      assert.equal(
-        userBalAfter.toString(),
-        BRIDGE_AMOUNT.toString(),
-        "ATA recreated and tokens returned despite prior closure"
-      );
-
-      try {
-        await program.account.bridgeOrder.fetch(findOrderPda(ataLivenessOrderId));
-        assert.fail("order PDA should be closed");
-      } catch (e: any) {
-        assert.ok(e, "order PDA closed after cancel");
-      }
-    });
-
-    it("total_burned is unchanged after cancel_order", async () => {
-      const tbUser = Keypair.generate();
-      await airdrop(connection, tbUser.publicKey, 10);
-
-      const tbAta = await createAssociatedTokenAccount(
-        connection,
-        tbUser,
-        walnMint,
-        tbUser.publicKey,
-        undefined,
-        TOKEN_2022_PROGRAM_ID
-      );
-
-      const tbAmount = new BN(2_000_000);
-
-      await mintViaRedeemVoucher(tbUser, tbUser.publicKey, tbAta, tbAmount);
-
-      await createAttestationViaCredentialSigner(tbUser, TEST_SESSION_5);
-
-      const configBeforeBridge = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const tbOrderId = configBeforeBridge.nextOrderId;
-
-      const hookAccountsTb = await buildHookAccounts(connection, tbUser.publicKey, walnMint);
-      await program.methods
-        .bridge(tbAmount, Array.from(Buffer.alloc(16).fill(0xaa)))
-        .accountsPartial({
-          user: tbUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsTb)
-        .signers([tbUser])
-        .rpc();
-
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const totalBurnedBefore = configBefore.totalBurned;
-
-      const hookAccountsTbCancel = await buildHookAccounts(connection, mintAuthorityPda, walnMint);
-      await program.methods
-        .cancelOrder(tbOrderId)
-        .accountsPartial({
-          bridgeAuthority: activeAuthority.publicKey,
-          walnMint,
-          sender: tbUser.publicKey,
-          senderTokenAccount: tbAta,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
-        .remainingAccounts(hookAccountsTbCancel)
-        .signers([activeAuthority])
-        .rpc();
-
-      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        configAfter.totalBurned.toString(),
-        totalBurnedBefore.toString(),
-        "total_burned must not change after cancel_order"
-      );
     });
   });
 });

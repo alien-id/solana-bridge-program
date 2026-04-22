@@ -36,20 +36,6 @@ pub struct BridgeOrderCreated {
 }
 
 #[event]
-pub struct OrderExecuted {
-    pub order_id: u64,
-    pub sender: Pubkey,
-    pub amount: u64,
-}
-
-#[event]
-pub struct OrderCancelled {
-    pub order_id: u64,
-    pub sender: Pubkey,
-    pub amount: u64,
-}
-
-#[event]
 pub struct SupplyMismatchPaused {
     pub on_chain_supply: u64,
     pub expected_supply: u64,
