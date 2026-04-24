@@ -4,7 +4,7 @@ use anchor_spl::token_2022::spl_token_2022::{
     state::Mint as SplMint2022,
 };
 use spl_transfer_hook_interface::offchain::add_extra_account_metas_for_execute;
-use solana_bridge_program::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, ORDER_SEED};
+use solana_bridge_program::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, ORDER_SEED, VOUCHER_SEED};
 use std::sync::Arc;
 
 pub(crate) fn get_bridge_config_address(program_id: &Pubkey) -> (Pubkey, u8) {
@@ -17,6 +17,10 @@ pub(crate) fn get_mint_authority_address(program_id: &Pubkey) -> (Pubkey, u8) {
 
 pub(crate) fn get_order_address(program_id: &Pubkey, order_id: u64) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[ORDER_SEED, &order_id.to_le_bytes()], program_id)
+}
+
+pub(crate) fn get_voucher_address(program_id: &Pubkey, voucher_id: u64) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[VOUCHER_SEED, &voucher_id.to_le_bytes()], program_id)
 }
 
 pub(crate) fn get_transfer_hook_remaining_accounts(

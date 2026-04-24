@@ -25,8 +25,7 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 - `disable --target <mint|burn>` — pause mint or burn independently; clears all pending enable votes for that target (any admin)
 - `vote-enable --target <mint|burn>` — cast a vote to unpause mint or burn; activates when threshold is reached (any admin)
 - `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
-- `execute-order <ORDER_ID>` — execute (burn) a pending bridge order; fetches order on-chain to resolve sender automatically (bridge authority signs)
-- `cancel-order <ORDER_ID>` — cancel a pending bridge order and return tokens to the original sender (bridge authority signs)
+- `redeem-voucher --voucher-id <ID> --amount <AMOUNT> --recipient <PUBKEY>` — redeem a bridge voucher and mint wALN to the recipient (bridge authority signs)
 - `revoke-config-vote` — revoke the caller's own pending `vote-update-config` vote; resets the pending config hash if no votes remain (any admin)
 - `bridge --amount <AMOUNT> --alien-address <HEX>` — burn wALN and create a bridge order to the alien chain; `--alien-address` is a 16-byte alien chain address encoded as 32 hex characters (keypair is the user signing the burn)
 
@@ -62,10 +61,8 @@ Both rate limits can be active simultaneously. Either can be disabled independen
   - `admin-cli vote-update-config --max-amount-per-seconds 5000000000000 --time-window 3600`
 - Disable the slot-based rate limit:
   - `admin-cli vote-update-config --max-amount-per-slots 0 --slot-window 0`
-- Execute a pending bridge order (bridge authority):
-  - `admin-cli --keypair ~/.config/solana/bridge-authority.json execute-order 42`
-- Cancel a pending bridge order (bridge authority):
-  - `admin-cli --keypair ~/.config/solana/bridge-authority.json cancel-order 42`
+- Redeem a bridge voucher (bridge authority):
+  - `admin-cli --keypair ~/.config/solana/bridge-authority.json redeem-voucher --voucher-id 42 --amount 1000000000 --recipient <USER_PUBKEY>`
 - Bridge wALN to the alien chain (user signs):
   - `admin-cli --keypair ~/.config/solana/user.json bridge --amount 2000000000000 --alien-address 000000010100000000000550ddb1afe5`
 - Revoke your own config vote (any admin):

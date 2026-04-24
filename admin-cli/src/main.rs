@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
-    handle_bridge, handle_cancel_order, handle_disable, handle_execute_order, handle_info,
-    handle_initialize, handle_revoke_config_vote,
+    handle_bridge, handle_disable, handle_info,
+    handle_initialize, handle_redeem_voucher, handle_revoke_config_vote,
     handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
@@ -91,11 +91,13 @@ enum Commands {
         #[arg(long)]
         min_bridge_amount: Option<u64>,
     },
-    ExecuteOrder {
-        order_id: u64,
-    },
-    CancelOrder {
-        order_id: u64,
+    RedeemVoucher {
+        #[arg(long)]
+        voucher_id: u64,
+        #[arg(long)]
+        amount: u64,
+        #[arg(long)]
+        recipient: String,
     },
     RevokeConfigVote,
     Bridge {
@@ -246,8 +248,16 @@ fn main() -> Result<()> {
                 min_bridge_amount,
             )?
         }
-        Commands::ExecuteOrder { order_id } => handle_execute_order(&program, order_id)?,
-        Commands::CancelOrder { order_id } => handle_cancel_order(&program, order_id)?,
+        Commands::RedeemVoucher {
+            voucher_id,
+            amount,
+            recipient,
+        } => {
+            let recipient = recipient
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid recipient pubkey: {}", e))?;
+            handle_redeem_voucher(&program, voucher_id, amount, recipient)?
+        }
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
         Commands::Bridge { amount, alien_address } => {
             let bytes = hex::decode(&alien_address)

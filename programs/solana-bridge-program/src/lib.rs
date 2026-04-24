@@ -8,7 +8,7 @@ pub mod instructions;
 
 use instructions::*;
 
-declare_id!("66Qj8Chff9inPFV9SA54oodjzdJFQnrirDsP2CcpZvq2");
+declare_id!("9XMzAj275aUjBb6y8ujgHx1jExFxvY5m8wCVkesPfbD6");
 
 #[program]
 pub mod solana_bridge_program {

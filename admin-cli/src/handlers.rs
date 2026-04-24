@@ -1,23 +1,14 @@
-use crate::utils::{get_bridge_config_address, get_mint_authority_address, get_order_address};
+use crate::utils::{get_bridge_config_address, get_mint_authority_address, get_order_address, get_voucher_address};
 use anchor_client::{solana_sdk::pubkey::Pubkey, Program};
 use anchor_lang::solana_program::system_program;
 use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
     instructions::update_config::{UpdateConfigParams, ReplaceAdmin},
-    state::{BridgeConfig, BridgeOrder, PauseTarget},
+    state::{BridgeConfig, PauseTarget},
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
-use crate::utils::get_transfer_hook_remaining_accounts;
-
-struct RemainingAccounts(Vec<anchor_client::solana_sdk::instruction::AccountMeta>);
-
-impl anchor_lang::ToAccountMetas for RemainingAccounts {
-    fn to_account_metas(&self, _is_signer: Option<bool>) -> Vec<anchor_client::solana_sdk::instruction::AccountMeta> {
-        self.0.clone()
-    }
-}
 
 pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     let program_id = program.id();
@@ -294,121 +285,52 @@ pub fn handle_vote_update_config(
     Ok(())
 }
 
-pub fn handle_execute_order(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
+pub fn handle_redeem_voucher(
+    program: &Program<Arc<Keypair>>,
+    voucher_id: u64,
+    amount: u64,
+    recipient: Pubkey,
+) -> Result<()> {
     let program_id = program.id();
     let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
     let (mint_authority, _) = get_mint_authority_address(&program_id);
-    let (order_pubkey, _) = get_order_address(&program_id, order_id);
+    let (voucher_record, _) = get_voucher_address(&program_id, voucher_id);
 
     let config: BridgeConfig = program
         .account::<BridgeConfig>(bridge_config_pubkey)
         .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
 
-    let order: BridgeOrder = program
-        .account::<BridgeOrder>(order_pubkey)
-        .map_err(|e| anyhow!("Failed to fetch order {}: {}", order_id, e))?;
-
     let waln_mint = config.waln_mint;
-    let sender = order.sender;
-
-    let vault = anchor_spl::associated_token::get_associated_token_address_with_program_id(
-        &mint_authority,
+    let recipient_token_account = anchor_spl::associated_token::get_associated_token_address_with_program_id(
+        &recipient,
         &waln_mint,
         &anchor_spl::token_2022::ID,
     );
 
-    println!("Executing order {}...", order_id);
-    println!("  Sender:               {}", sender);
-    println!(
-        "  Amount:               {} ({:.6} WALN)",
-        order.amount,
-        order.amount as f64 / 1e9
-    );
+    println!("Redeeming voucher {}...", voucher_id);
+    println!("  Recipient:            {}", recipient);
+    println!("  Amount:               {} ({:.6} WALN)", amount, amount as f64 / 1e9);
 
     let tx = program
         .request()
-        .accounts(solana_bridge_program::accounts::ExecuteOrder {
-            bridge_authority: program.payer(),
+        .accounts(solana_bridge_program::accounts::RedeemVoucher {
+            payer: program.payer(),
             bridge_config: bridge_config_pubkey,
             waln_mint,
-            order: order_pubkey,
-            vault,
+            recipient_wallet: recipient,
+            recipient_token_account,
             mint_authority,
-            sender,
-            token_program: anchor_spl::token_2022::ID,
-            system_program: system_program::ID,
-        })
-        .args(solana_bridge_program::instruction::ExecuteOrder { order_id })
-        .send()?;
-
-    println!("Transaction successful: {}", tx);
-    Ok(())
-}
-
-pub fn handle_cancel_order(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
-    let program_id = program.id();
-    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
-    let (mint_authority, _) = get_mint_authority_address(&program_id);
-    let (order_pubkey, _) = get_order_address(&program_id, order_id);
-
-    let config: BridgeConfig = program
-        .account::<BridgeConfig>(bridge_config_pubkey)
-        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
-
-    let order: BridgeOrder = program
-        .account::<BridgeOrder>(order_pubkey)
-        .map_err(|e| anyhow!("Failed to fetch order {}: {}", order_id, e))?;
-
-    let waln_mint = config.waln_mint;
-    let sender = order.sender;
-
-    let vault = anchor_spl::associated_token::get_associated_token_address_with_program_id(
-        &mint_authority,
-        &waln_mint,
-        &anchor_spl::token_2022::ID,
-    );
-
-    let sender_token_account =
-        anchor_spl::associated_token::get_associated_token_address_with_program_id(
-            &sender,
-            &waln_mint,
-            &anchor_spl::token_2022::ID,
-        );
-
-    println!("Cancelling order {}...", order_id);
-    println!("  Sender:               {}", sender);
-    println!(
-        "  Amount:               {} ({:.6} WALN)",
-        order.amount,
-        order.amount as f64 / 1e9
-    );
-
-    let hook_accounts = get_transfer_hook_remaining_accounts(
-        &program.rpc(),
-        &vault,
-        &waln_mint,
-        &sender_token_account,
-        &mint_authority,
-        order.amount,
-    )?;
-
-    let tx = program
-        .request()
-        .accounts(solana_bridge_program::accounts::CancelOrder {
-            bridge_authority: program.payer(),
-            bridge_config: bridge_config_pubkey,
-            waln_mint,
-            order: order_pubkey,
-            vault,
-            mint_authority,
-            sender,
-            sender_token_account,
+            voucher_record,
             token_program: anchor_spl::token_2022::ID,
             associated_token_program: anchor_spl::associated_token::ID,
             system_program: system_program::ID,
+            instructions_sysvar: anchor_lang::solana_program::sysvar::instructions::ID,
         })
-        .accounts(RemainingAccounts(hook_accounts))
-        .args(solana_bridge_program::instruction::CancelOrder { order_id })
+        .args(solana_bridge_program::instruction::RedeemVoucher {
+            voucher_id,
+            amount,
+            recipient,
+        })
         .send()?;
 
     println!("Transaction successful: {}", tx);
@@ -441,7 +363,6 @@ pub fn handle_bridge(
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
-    let (mint_authority, _) = get_mint_authority_address(&program_id);
 
     let config: BridgeConfig = program
         .account::<BridgeConfig>(bridge_config_pubkey)
@@ -457,30 +378,14 @@ pub fn handle_bridge(
             &anchor_spl::token_2022::ID,
         );
 
-    let vault = anchor_spl::associated_token::get_associated_token_address_with_program_id(
-        &mint_authority,
-        &waln_mint,
-        &anchor_spl::token_2022::ID,
-    );
-
     let next_order_id = config.next_order_id;
     let (order_pubkey, _) = get_order_address(&program_id, next_order_id);
 
     println!("Bridging {} WALN ({} base units)...", amount as f64 / 1e9, amount);
     println!("  User:                 {}", user);
     println!("  User ATA:             {}", user_token_account);
-    println!("  Vault:                {}", vault);
     println!("  Order ID:             {}", next_order_id);
     println!("  Alien address:        {}", hex::encode(alien_address));
-
-    let hook_accounts = get_transfer_hook_remaining_accounts(
-        &program.rpc(),
-        &user_token_account,
-        &waln_mint,
-        &vault,
-        &user,
-        amount,
-    )?;
 
     let tx = program
         .request()
@@ -489,14 +394,10 @@ pub fn handle_bridge(
             bridge_config: bridge_config_pubkey,
             waln_mint,
             user_token_account,
-            vault,
-            mint_authority,
             order: order_pubkey,
             token_program: anchor_spl::token_2022::ID,
-            associated_token_program: anchor_spl::associated_token::ID,
             system_program: system_program::ID,
         })
-        .accounts(RemainingAccounts(hook_accounts))
         .args(solana_bridge_program::instruction::Bridge { amount, alien_address })
         .send()?;
 
