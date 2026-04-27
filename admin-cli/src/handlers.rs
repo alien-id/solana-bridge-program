@@ -356,6 +356,40 @@ pub fn handle_revoke_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> 
     Ok(())
 }
 
+pub fn handle_replace_bridge_authority(
+    program: &Program<Arc<Keypair>>,
+    bridge_authority: Pubkey,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Voting to replace bridge authority...");
+    println!("  New Bridge Authority: {}", bridge_authority);
+
+    let params = UpdateConfigParams {
+        enable_threshold: None,
+        bridge_authority: Some(bridge_authority),
+        replace_admin: None,
+        max_amount_per_slots: None,
+        slot_window: None,
+        max_amount_per_seconds: None,
+        time_window: None,
+        min_bridge_amount: None,
+    };
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteUpdateConfig {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::VoteUpdateConfig { params })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
 pub fn handle_bridge(
     program: &Program<Arc<Keypair>>,
     amount: u64,

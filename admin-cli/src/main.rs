@@ -1,7 +1,7 @@
 use admin_cli::handlers::{
     handle_bridge, handle_disable, handle_info,
-    handle_initialize, handle_redeem_voucher, handle_revoke_config_vote,
-    handle_vote_enable, handle_vote_update_config,
+    handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -100,6 +100,10 @@ enum Commands {
         recipient: String,
     },
     RevokeConfigVote,
+    ReplaceBridgeAuthority {
+        #[arg(long)]
+        bridge_authority: String,
+    },
     Bridge {
         #[arg(long)]
         amount: u64,
@@ -259,6 +263,12 @@ fn main() -> Result<()> {
             handle_redeem_voucher(&program, voucher_id, amount, recipient)?
         }
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
+        Commands::ReplaceBridgeAuthority { bridge_authority } => {
+            let bridge_authority = bridge_authority
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))?;
+            handle_replace_bridge_authority(&program, bridge_authority)?
+        }
         Commands::Bridge { amount, alien_address } => {
             let bytes = hex::decode(&alien_address)
                 .map_err(|e| anyhow!("Invalid alien_address hex: {}", e))?;

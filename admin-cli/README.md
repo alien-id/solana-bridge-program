@@ -27,6 +27,7 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 - `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
 - `redeem-voucher --voucher-id <ID> --amount <AMOUNT> --recipient <PUBKEY>` — redeem a bridge voucher and mint wALN to the recipient (bridge authority signs)
 - `revoke-config-vote` — revoke the caller's own pending `vote-update-config` vote; resets the pending config hash if no votes remain (any admin)
+- `replace-bridge-authority --bridge-authority <PUBKEY>` — cast a vote to replace the bridge authority; applies when threshold is reached (any admin)
 - `bridge --amount <AMOUNT> --alien-address <HEX>` — burn wALN and create a bridge order to the alien chain; `--alien-address` is a 16-byte alien chain address encoded as 32 hex characters (keypair is the user signing the burn)
 
 ### Rate Limiter Parameters (via `vote-update-config`)
@@ -67,6 +68,8 @@ Both rate limits can be active simultaneously. Either can be disabled independen
   - `admin-cli --keypair ~/.config/solana/user.json bridge --amount 2000000000000 --alien-address 000000010100000000000550ddb1afe5`
 - Revoke your own config vote (any admin):
   - `admin-cli revoke-config-vote`
+- Vote to replace the bridge authority:
+  - `admin-cli replace-bridge-authority --bridge-authority <NEW_PUBKEY>`
 - Update minimum bridge amount via vote:
   - `admin-cli vote-update-config --min-bridge-amount 5000000000`
 - Run on mainnet with custom keypair:
