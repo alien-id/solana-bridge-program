@@ -21,6 +21,7 @@ pub struct UpdateConfigParams {
     pub time_window: Option<i64>,
     pub min_bridge_amount: Option<u64>,
     pub replace_admin: Option<ReplaceAdmin>,
+    pub supply_check_enabled: Option<bool>,
 }
 
 #[derive(Accounts)]
@@ -124,6 +125,9 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         }
         if let Some(min_bridge_amount) = params.min_bridge_amount {
             config.min_bridge_amount = min_bridge_amount;
+        }
+        if let Some(supply_check_enabled) = params.supply_check_enabled {
+            config.supply_check_enabled = supply_check_enabled;
         }
 
         if config.max_amount_per_slots > 0 {

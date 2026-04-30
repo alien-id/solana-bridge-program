@@ -7,6 +7,7 @@ pub mod vote_enable;
 pub mod update_config;
 pub mod bridge;
 pub mod revoke_config_vote;
+pub mod migrate_v1;
 
 pub use initialize::*;
 pub use redeem_voucher::*;
@@ -15,3 +16,4 @@ pub use vote_enable::*;
 pub use update_config::*;
 pub use bridge::*;
 pub use revoke_config_vote::*;
+pub use migrate_v1::*;

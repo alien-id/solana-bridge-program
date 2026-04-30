@@ -8,7 +8,7 @@ pub mod instructions;
 
 use instructions::*;
 
-declare_id!("9XMzAj275aUjBb6y8ujgHx1jExFxvY5m8wCVkesPfbD6");
+declare_id!("7gDJ56S4S1FTj2JHAwoGRbcgYeBQc1BiPAfK5KpQqcTz");
 
 #[program]
 pub mod solana_bridge_program {
@@ -40,5 +40,9 @@ pub mod solana_bridge_program {
 
     pub fn revoke_config_vote(ctx: Context<RevokeConfigVote>) -> Result<()> {
         revoke_config_vote::handler(ctx)
+    }
+
+    pub fn migrate_v1(ctx: Context<MigrateV1>) -> Result<()> {
+        migrate_v1::handler(ctx)
     }
 }

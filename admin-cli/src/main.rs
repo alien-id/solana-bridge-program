@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
     handle_bridge, handle_disable, handle_info,
-    handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_initialize, handle_migrate_v1, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
@@ -90,6 +90,8 @@ enum Commands {
         time_window: Option<i64>,
         #[arg(long)]
         min_bridge_amount: Option<u64>,
+        #[arg(long)]
+        supply_check_enabled: Option<bool>,
     },
     RedeemVoucher {
         #[arg(long)]
@@ -100,6 +102,7 @@ enum Commands {
         recipient: String,
     },
     RevokeConfigVote,
+    MigrateV1,
     ReplaceBridgeAuthority {
         #[arg(long)]
         bridge_authority: String,
@@ -231,6 +234,7 @@ fn main() -> Result<()> {
             max_amount_per_seconds,
             time_window,
             min_bridge_amount,
+            supply_check_enabled,
         } => {
             let bridge_authority = bridge_authority
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
@@ -250,6 +254,7 @@ fn main() -> Result<()> {
                 max_amount_per_seconds,
                 time_window,
                 min_bridge_amount,
+                supply_check_enabled,
             )?
         }
         Commands::RedeemVoucher {
@@ -263,6 +268,7 @@ fn main() -> Result<()> {
             handle_redeem_voucher(&program, voucher_id, amount, recipient)?
         }
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
+        Commands::MigrateV1 => handle_migrate_v1(&program)?,
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()

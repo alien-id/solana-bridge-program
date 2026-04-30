@@ -24,9 +24,10 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 - `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --min-bridge-amount <AMOUNT>` — initialize the bridge program (deployer signs)
 - `disable --target <mint|burn>` — pause mint or burn independently; clears all pending enable votes for that target (any admin)
 - `vote-enable --target <mint|burn>` — cast a vote to unpause mint or burn; activates when threshold is reached (any admin)
-- `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
+- `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>] [--supply-check-enabled <true|false>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
 - `redeem-voucher --voucher-id <ID> --amount <AMOUNT> --recipient <PUBKEY>` — redeem a bridge voucher and mint wALN to the recipient (bridge authority signs)
 - `revoke-config-vote` — revoke the caller's own pending `vote-update-config` vote; resets the pending config hash if no votes remain (any admin)
+- `migrate-v1` — one-time post-upgrade migration: reallocates the bridge config account to the new size and sets `supply_check_enabled = true` (deployer signs; run once after upgrading to a version that adds this field)
 - `replace-bridge-authority --bridge-authority <PUBKEY>` — cast a vote to replace the bridge authority; applies when threshold is reached (any admin)
 - `bridge --amount <AMOUNT> --alien-address <HEX>` — burn wALN and create a bridge order to the alien chain; `--alien-address` is a 16-byte alien chain address encoded as 32 hex characters (keypair is the user signing the burn)
 
@@ -38,6 +39,7 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 | `--max-amount-per-seconds <AMOUNT>` | Max lamports of wALN mintable within `--time-window` seconds. `0` = disabled. |
 | `--time-window <SECONDS>` | Duration in seconds for the time-based rate limit window. Required when `--max-amount-per-seconds` > 0. |
 | `--min-bridge-amount <AMOUNT>` | Minimum lamports of wALN required per bridge (burn) order. |
+| `--supply-check-enabled <true\|false>` | Enable or disable the on-chain supply integrity check during bridge (burn). Enabled by default; requires admin quorum to change. |
 
 Both rate limits can be active simultaneously. Either can be disabled independently by setting its max to `0`.
 
@@ -72,6 +74,12 @@ Both rate limits can be active simultaneously. Either can be disabled independen
   - `admin-cli replace-bridge-authority --bridge-authority <NEW_PUBKEY>`
 - Update minimum bridge amount via vote:
   - `admin-cli vote-update-config --min-bridge-amount 5000000000`
+- Disable the supply check (requires quorum):
+  - `admin-cli vote-update-config --supply-check-enabled false`
+- Re-enable the supply check:
+  - `admin-cli vote-update-config --supply-check-enabled true`
+- Run post-upgrade v1 migration (deployer only, run once):
+  - `admin-cli migrate-v1`
 - Run on mainnet with custom keypair:
   - `admin-cli --cluster mainnet --keypair ~/.config/solana/admin.json info`
 - Use a base58 keypair string from file:

@@ -30,6 +30,7 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("Bridge Authority:      {}", config.bridge_authority);
     println!("Mint Paused:           {}", config.mint_paused);
     println!("Burn Paused:           {}", config.burn_paused);
+    println!("Supply Check:          {}", if config.supply_check_enabled { "enabled" } else { "disabled" });
 
     println!("\n--- Admins ---");
     for (i, admin) in config.admins.iter().enumerate() {
@@ -225,6 +226,7 @@ pub fn handle_vote_update_config(
     max_amount_per_seconds: Option<u64>,
     time_window: Option<i64>,
     min_bridge_amount: Option<u64>,
+    supply_check_enabled: Option<bool>,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -254,6 +256,9 @@ pub fn handle_vote_update_config(
     if let Some(v) = min_bridge_amount {
         println!("  min_bridge_amount:    {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
+    if let Some(v) = supply_check_enabled {
+        println!("  supply_check_enabled: {}", v);
+    }
 
     let replace_admin = match (replace_admin_index, replace_admin_pubkey) {
         (Some(index), Some(new_pubkey)) => Some(ReplaceAdmin { index, new_pubkey }),
@@ -270,6 +275,7 @@ pub fn handle_vote_update_config(
         max_amount_per_seconds,
         time_window,
         min_bridge_amount,
+        supply_check_enabled,
     };
 
     let tx = program
@@ -375,6 +381,7 @@ pub fn handle_replace_bridge_authority(
         max_amount_per_seconds: None,
         time_window: None,
         min_bridge_amount: None,
+        supply_check_enabled: None,
     };
 
     let tx = program
@@ -384,6 +391,26 @@ pub fn handle_replace_bridge_authority(
             bridge_config,
         })
         .args(solana_bridge_program::instruction::VoteUpdateConfig { params })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_migrate_v1(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Running v1 migration (reallocating bridge config + enabling supply check)...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::MigrateV1 {
+            deployer: program.payer(),
+            bridge_config,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::MigrateV1 {})
         .send()?;
 
     println!("Transaction successful: {}", tx);

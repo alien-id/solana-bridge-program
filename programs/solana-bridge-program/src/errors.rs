@@ -50,4 +50,6 @@ pub enum BridgeError {
     ReplacedAdminCannotVote,
     #[msg("Invalid admin index")]
     InvalidAdminIndex,
+    #[msg("Migration already applied: account is already at the expected size")]
+    AlreadyMigrated,
 }

@@ -168,15 +168,17 @@ pub fn handler(
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
 
-    let on_chain_supply = ctx.accounts.waln_mint.supply;
-    let expected_supply = config.total_minted_waln
-        .checked_sub(config.total_burned)
-        .ok_or(BridgeError::Overflow)?;
-    if on_chain_supply != expected_supply {
-        config.mint_paused = true;
-        config.enable_mint_votes = [false; NUM_ADMINS];
-        emit!(SupplyMismatchPaused { on_chain_supply, expected_supply });
-        return Err(error!(BridgeError::SupplyMismatch));
+    if config.supply_check_enabled {
+        let on_chain_supply = ctx.accounts.waln_mint.supply;
+        let expected_supply = config.total_minted_waln
+            .checked_sub(config.total_burned)
+            .ok_or(BridgeError::Overflow)?;
+        if on_chain_supply != expected_supply {
+            config.mint_paused = true;
+            config.enable_mint_votes = [false; NUM_ADMINS];
+            emit!(SupplyMismatchPaused { on_chain_supply, expected_supply });
+            return Err(error!(BridgeError::SupplyMismatch));
+        }
     }
 
     let current_slot = clock.slot;
