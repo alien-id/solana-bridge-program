@@ -49,12 +49,18 @@ pub struct Bridge<'info> {
 }
 
 pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16]) -> Result<()> {
-    require!(amount > 0, BridgeError::InvalidAmount);
     require!(alien_address != [0u8; 16], BridgeError::InvalidPubkey);
 
     let config = &mut ctx.accounts.bridge_config;
 
     require!(!config.burn_paused, BridgeError::BurnPaused);
+
+    let amount = if amount == 0 {
+        ctx.accounts.user_token_account.amount
+    } else {
+        amount
+    };
+
     require!(amount >= config.min_bridge_amount, BridgeError::AmountBelowMinimum);
 
     let order_id = config.next_order_id;
