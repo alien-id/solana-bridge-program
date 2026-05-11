@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
     instructions::update_config::{UpdateConfigParams, ReplaceAdmin},
-    state::{BridgeConfig, PauseTarget},
+    state::{BridgeConfig, BridgeOrder, PauseTarget},
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
@@ -414,6 +414,32 @@ pub fn handle_migrate_v1(program: &Program<Arc<Keypair>>) -> Result<()> {
         .send()?;
 
     println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
+    let program_id = program.id();
+    let (order_pubkey, _) = get_order_address(&program_id, order_id);
+
+    let order: BridgeOrder = program
+        .account::<BridgeOrder>(order_pubkey)
+        .map_err(|_| anyhow!(
+            "Order {} not found at {}.\nThe order may not exist or may have already been processed.",
+            order_id,
+            order_pubkey
+        ))?;
+
+    println!("\n=== Bridge Order #{} ===\n", order_id);
+    println!("Order PDA:             {}", order_pubkey);
+    println!("Order ID:              {}", order.id);
+    println!("Sender:                {}", order.sender);
+    println!(
+        "Amount:                {} ({:.6} WALN)",
+        order.amount,
+        order.amount as f64 / 1e9
+    );
+    println!("Alien Address:         {}", hex::encode(order.alien_address));
+
     Ok(())
 }
 

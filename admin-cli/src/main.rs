@@ -1,5 +1,5 @@
 use admin_cli::handlers::{
-    handle_bridge, handle_disable, handle_info,
+    handle_bridge, handle_disable, handle_info, handle_order_info,
     handle_initialize, handle_migrate_v1, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
 };
@@ -113,6 +113,10 @@ enum Commands {
         /// 16-byte alien chain address as hex string (32 hex chars)
         #[arg(long)]
         alien_address: String,
+    },
+    OrderInfo {
+        #[arg(long)]
+        order_id: u64,
     },
 }
 
@@ -283,6 +287,7 @@ fn main() -> Result<()> {
                 .map_err(|_| anyhow!("alien_address must be exactly 16 bytes (32 hex chars)"))?;
             handle_bridge(&program, amount, addr)?
         }
+        Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
     }
 
     Ok(())

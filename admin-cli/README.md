@@ -30,6 +30,7 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 - `migrate-v1` — one-time post-upgrade migration: reallocates the bridge config account to the new size and sets `supply_check_enabled = true` (deployer signs; run once after upgrading to a version that adds this field)
 - `replace-bridge-authority --bridge-authority <PUBKEY>` — cast a vote to replace the bridge authority; applies when threshold is reached (any admin)
 - `bridge --amount <AMOUNT> --alien-address <HEX>` — burn wALN and create a bridge order to the alien chain; `--alien-address` is a 16-byte alien chain address encoded as 32 hex characters (keypair is the user signing the burn)
+- `order-info --order-id <ID>` — fetch and display the on-chain state of a bridge order by its numeric ID
 
 ### Rate Limiter Parameters (via `vote-update-config`)
 | Flag | Description |
@@ -78,6 +79,8 @@ Both rate limits can be active simultaneously. Either can be disabled independen
   - `admin-cli vote-update-config --supply-check-enabled false`
 - Re-enable the supply check:
   - `admin-cli vote-update-config --supply-check-enabled true`
+- Fetch info for bridge order #42:
+  - `admin-cli order-info --order-id 42`
 - Run post-upgrade v1 migration (deployer only, run once):
   - `admin-cli migrate-v1`
 - Run on mainnet with custom keypair:
