@@ -56,7 +56,9 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16]) -
     require!(!config.burn_paused, BridgeError::BurnPaused);
 
     let amount = if amount == 0 {
-        ctx.accounts.user_token_account.amount
+        let balance = ctx.accounts.user_token_account.amount;
+        require!(balance > 0, BridgeError::InvalidAmount);
+        balance
     } else {
         amount
     };

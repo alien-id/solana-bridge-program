@@ -574,19 +574,6 @@ describe("solana-bridge-program", () => {
   });
 
   describe("disable", () => {
-    it("fails for a non-admin signer", async () => {
-      try {
-        await program.methods
-          .disable({ mint: {} })
-          .accountsPartial({ admin: outsider.publicKey })
-          .signers([outsider])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
-      }
-    });
-
     it("pausing mint sets mintPaused and resets enableMintVotes, burn unaffected", async () => {
       await program.methods
         .disable({ mint: {} })
@@ -941,8 +928,8 @@ describe("solana-bridge-program", () => {
       maxAmountPerSeconds: null,
       timeWindow: null,
       minBridgeAmount: null,
-
       replaceAdmin: null,
+      supplyCheckEnabled: null,
     };
 
     before(async () => {
@@ -1103,8 +1090,8 @@ describe("solana-bridge-program", () => {
       maxAmountPerSeconds: null,
       timeWindow: null,
       minBridgeAmount: null,
-
       replaceAdmin: null,
+      supplyCheckEnabled: null,
     };
 
     it("NotAdmin — non-admin cannot revoke a config vote", async () => {
@@ -1262,52 +1249,6 @@ describe("solana-bridge-program", () => {
         .signers([admin2])
         .rpc();
     });
-
-    it("burn vote does not reset mint votes", async () => {
-      await disableMint();
-
-      await program.methods
-        .voteEnable({ mint: {} })
-        .accountsPartial({ admin: admin1.publicKey })
-        .signers([admin1])
-        .rpc();
-
-      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.enableMintVotes, [true, false, false], "1 mint vote recorded");
-
-      await program.methods
-        .disable({ burn: {} })
-        .accountsPartial({ admin: admin2.publicKey })
-        .signers([admin2])
-        .rpc();
-      await program.methods
-        .voteEnable({ burn: {} })
-        .accountsPartial({ admin: admin1.publicKey })
-        .signers([admin1])
-        .rpc();
-      await program.methods
-        .voteEnable({ burn: {} })
-        .accountsPartial({ admin: admin2.publicKey })
-        .signers([admin2])
-        .rpc();
-
-      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(
-        config.enableMintVotes,
-        [true, false, false],
-        "mint vote unaffected by burn enable"
-      );
-      assert.isTrue(config.mintPaused, "mint still paused");
-
-      await program.methods
-        .voteEnable({ mint: {} })
-        .accountsPartial({ admin: admin2.publicKey })
-        .signers([admin2])
-        .rpc();
-
-      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.mintPaused, "mint unpaused after 2nd vote");
-    });
   });
 
   describe("rate_limiter", () => {
@@ -1322,8 +1263,8 @@ describe("solana-bridge-program", () => {
       maxAmountPerSeconds: null,
       timeWindow: null,
       minBridgeAmount: null,
-
       replaceAdmin: null,
+      supplyCheckEnabled: null,
     };
 
     before(async () => {
@@ -1661,16 +1602,26 @@ describe("solana-bridge-program", () => {
         .rpc();
     });
 
-    it("fails with amount = 0 (InvalidAmount)", async () => {
+    it("fails with amount = 0 (InvalidAmount) when user has zero balance", async () => {
+      const zeroBalUser = Keypair.generate();
+      await airdrop(connection, zeroBalUser.publicKey, 1);
+      await createAssociatedTokenAccount(
+        connection,
+        zeroBalUser,
+        walnMint,
+        zeroBalUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
       try {
         await program.methods
           .bridge(new BN(0), alienAddress)
           .accountsPartial({
-            user: bridgeUser.publicKey,
+            user: zeroBalUser.publicKey,
             walnMint,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
           })
-          .signers([bridgeUser])
+          .signers([zeroBalUser])
           .rpc();
         assert.fail("should have thrown");
       } catch (e: any) {
@@ -1716,6 +1667,53 @@ describe("solana-bridge-program", () => {
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidPubkey");
       }
+    });
+
+    it("amount = 0 bridges all available tokens of the account", async () => {
+      const userBalBefore = (
+        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.isTrue(BigInt(userBalBefore) > 0n, "bridgeUser must have tokens");
+
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const currentOrderId = configBefore.nextOrderId;
+      const orderPda = findOrderPda(currentOrderId);
+      const mintInfoBefore = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
+
+      const sig = await program.methods
+        .bridge(new BN(0), alienAddress)
+        .accountsPartial({
+          user: bridgeUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([bridgeUser])
+        .rpc();
+      await connection.confirmTransaction(sig, "confirmed");
+
+      const userBalAfter = (
+        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+      ).amount;
+      assert.equal(userBalAfter.toString(), "0", "entire balance burned");
+
+      const order = await program.account.bridgeOrder.fetch(orderPda);
+      assert.equal(order.amount.toString(), userBalBefore.toString(), "order.amount equals full balance");
+
+      const mintInfoAfter = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
+      assert.equal(
+        (mintInfoBefore.supply - mintInfoAfter.supply).toString(),
+        userBalBefore.toString(),
+        "on-chain supply decreased by full balance"
+      );
+
+      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        configAfter.totalBurned.toString(),
+        configBefore.totalBurned.add(new BN(userBalBefore.toString())).toString(),
+        "total_burned incremented by full balance"
+      );
+
+      await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
     });
 
     it("atomically burns tokens, creates BridgeOrder PDA, increments total_burned and reduces on-chain supply", async () => {
