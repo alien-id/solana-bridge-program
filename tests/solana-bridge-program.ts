@@ -41,7 +41,6 @@ const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
 const ORDER_SEED = Buffer.from("order");
 const VOUCHER_SEED = Buffer.from("voucher");
 
-
 const ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
   "BBuax7pfatrjWLx2KLNrKopdQz9eLmtDcC93wughEP7F"
 );
@@ -71,6 +70,10 @@ const SAS_SCHEMA_LAYOUT = new Uint8Array([12]);
 const SAS_SCHEMA_FIELD_NAMES = ["session_address"];
 
 const MIN_BRIDGE_AMOUNT = new BN(1_000);
+const CONFIRMED_TX_OPTS: anchor.web3.ConfirmOptions = {
+  commitment: "confirmed",
+  preflightCommitment: "confirmed",
+};
 
 async function airdrop(
   connection: anchor.web3.Connection,
@@ -83,9 +86,12 @@ async function airdrop(
 
 describe("solana-bridge-program", () => {
   const provider = anchor.AnchorProvider.env();
+  provider.opts.commitment = CONFIRMED_TX_OPTS.commitment;
+  provider.opts.preflightCommitment = CONFIRMED_TX_OPTS.preflightCommitment;
   anchor.setProvider(provider);
 
-  const program = anchor.workspace.SolanaBridgeProgram as Program<SolanaBridgeProgram>;
+  const program = anchor.workspace
+    .SolanaBridgeProgram as Program<SolanaBridgeProgram>;
   const connection = provider.connection;
   const admin = (provider.wallet as anchor.Wallet).payer;
 
@@ -149,7 +155,9 @@ describe("solana-bridge-program", () => {
       [Buffer.from("session_registry")],
       SESSION_REGISTRY_PROGRAM_ID
     );
-    oraclePublicKey = new PublicKey(Buffer.from(LOCAL_SIGNER_PUBLIC_KEY, "hex"));
+    oraclePublicKey = new PublicKey(
+      Buffer.from(LOCAL_SIGNER_PUBLIC_KEY, "hex")
+    );
 
     // ------------------------------------------------------------------
     // SAS setup: derive PDAs via sas-lib, create credential + schema
@@ -186,14 +194,18 @@ describe("solana-bridge-program", () => {
             { pubkey: admin.publicKey, isSigner: true, isWritable: true },
             { pubkey: credentialPda, isSigner: false, isWritable: true },
             { pubkey: admin.publicKey, isSigner: true, isWritable: false },
-            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+            {
+              pubkey: SystemProgram.programId,
+              isSigner: false,
+              isWritable: false,
+            },
           ],
           programId: SAS_PROGRAM_ID,
           data: Buffer.from(createCredIx.data),
         })
       ),
       [admin],
-      { commitment: "confirmed" }
+      CONFIRMED_TX_OPTS
     );
 
     const createSchemaIx = getCreateSchemaInstruction({
@@ -215,14 +227,18 @@ describe("solana-bridge-program", () => {
             { pubkey: admin.publicKey, isSigner: true, isWritable: false },
             { pubkey: credentialPda, isSigner: false, isWritable: false },
             { pubkey: schemaPda, isSigner: false, isWritable: true },
-            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+            {
+              pubkey: SystemProgram.programId,
+              isSigner: false,
+              isWritable: false,
+            },
           ],
           programId: new PublicKey(createSchemaIx.programAddress),
           data: Buffer.from(createSchemaIx.data),
         })
       ),
       [admin],
-      { commitment: "confirmed" }
+      CONFIRMED_TX_OPTS
     );
 
     // ------------------------------------------------------------------
@@ -239,7 +255,7 @@ describe("solana-bridge-program", () => {
         authority: admin.publicKey,
         systemProgram: SystemProgram.programId,
       })
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
 
     // ------------------------------------------------------------------
     // Initialize credential_signer program
@@ -263,7 +279,7 @@ describe("solana-bridge-program", () => {
         admin: admin.publicKey,
         systemProgram: SystemProgram.programId,
       })
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
 
     // ------------------------------------------------------------------
     // Update SAS credential signers to credentialSignerPda
@@ -282,14 +298,18 @@ describe("solana-bridge-program", () => {
             { pubkey: admin.publicKey, isSigner: true, isWritable: true },
             { pubkey: admin.publicKey, isSigner: true, isWritable: false },
             { pubkey: credentialPda, isSigner: false, isWritable: true },
-            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+            {
+              pubkey: SystemProgram.programId,
+              isSigner: false,
+              isWritable: false,
+            },
           ],
           programId: new PublicKey(changeSignerIx.programAddress),
           data: Buffer.from(changeSignerIx.data),
         })
       ),
       [admin],
-      { commitment: "confirmed" }
+      CONFIRMED_TX_OPTS
     );
 
     // ------------------------------------------------------------------
@@ -301,14 +321,16 @@ describe("solana-bridge-program", () => {
         registry: sessionRegistryPda,
         authority: admin.publicKey,
       })
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
 
     // ------------------------------------------------------------------
     // Create Token-2022 walnMint with alien_id transfer hook
     // ------------------------------------------------------------------
     const extensions = [ExtensionType.TransferHook];
     const mintLen = getMintLen(extensions);
-    const lamports = await connection.getMinimumBalanceForRentExemption(mintLen);
+    const lamports = await connection.getMinimumBalanceForRentExemption(
+      mintLen
+    );
 
     await sendAndConfirmTransaction(
       connection,
@@ -335,7 +357,7 @@ describe("solana-bridge-program", () => {
         )
       ),
       [deployer, walnMintKeypair],
-      { commitment: "confirmed" }
+      CONFIRMED_TX_OPTS
     );
     walnMint = walnMintKeypair.publicKey;
 
@@ -359,7 +381,7 @@ describe("solana-bridge-program", () => {
         systemProgram: SystemProgram.programId,
       })
       .signers([deployer])
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
 
     const [extraAccountMetaListPda] = PublicKey.findProgramAddressSync(
       [Buffer.from("extra-account-metas"), walnMint.toBuffer()],
@@ -375,8 +397,7 @@ describe("solana-bridge-program", () => {
         systemProgram: SystemProgram.programId,
       })
       .signers([deployer])
-      .rpc({ commitment: "confirmed" });
-
+      .rpc(CONFIRMED_TX_OPTS);
   });
 
   async function enableMint() {
@@ -384,12 +405,12 @@ describe("solana-bridge-program", () => {
       .voteEnable({ mint: {} })
       .accountsPartial({ admin: admin1.publicKey })
       .signers([admin1])
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
     await program.methods
       .voteEnable({ mint: {} })
       .accountsPartial({ admin: admin2.publicKey })
       .signers([admin2])
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
   }
 
   async function disableMint() {
@@ -397,7 +418,7 @@ describe("solana-bridge-program", () => {
       .disable({ mint: {} })
       .accountsPartial({ admin: admin1.publicKey })
       .signers([admin1])
-      .rpc({ commitment: "confirmed" });
+      .rpc(CONFIRMED_TX_OPTS);
   }
 
   async function voteConfig(
@@ -420,7 +441,11 @@ describe("solana-bridge-program", () => {
     amountBuf.writeBigUInt64BE(BigInt(amount.toString()));
     const voucherIdBuf = Buffer.alloc(8);
     voucherIdBuf.writeBigUInt64BE(BigInt(voucherId.toString()));
-    const payload = Buffer.concat([amountBuf, recipientPubkey.toBuffer(), voucherIdBuf]);
+    const payload = Buffer.concat([
+      amountBuf,
+      recipientPubkey.toBuffer(),
+      voucherIdBuf,
+    ]);
     return createHash("sha256").update(payload).digest();
   }
 
@@ -459,11 +484,13 @@ describe("solana-bridge-program", () => {
     const message = buildVoucherMessage(amount, recipientPubkey, voucherId);
     const sig = ed25519.sign(message, privKey);
 
-    const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
-      publicKey: pubkey.toBuffer(),
-      message,
-      signature: Buffer.from(sig),
-    });
+    const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey(
+      {
+        publicKey: pubkey.toBuffer(),
+        message,
+        signature: Buffer.from(sig),
+      }
+    );
 
     const voucherRecordPda = findVoucherRecordPda(voucherId);
 
@@ -486,7 +513,7 @@ describe("solana-bridge-program", () => {
     tx.recentBlockhash = blockhash;
 
     return sendAndConfirmTransaction(connection, tx, [payer], {
-      commitment: "confirmed",
+      ...CONFIRMED_TX_OPTS,
       skipPreflight: false,
     });
   }
@@ -520,15 +547,34 @@ describe("solana-bridge-program", () => {
       assert.isTrue(config.bridgeAuthority.equals(bridgeAuthority.publicKey));
       assert.isTrue(config.walnMint.equals(walnMint));
       assert.isTrue(config.totalMintedWaln.eqn(0));
-      assert.equal(config.maxAmountPerSlots.toString(), "0", "slot rate limit disabled by default");
+      assert.equal(
+        config.maxAmountPerSlots.toString(),
+        "0",
+        "slot rate limit disabled by default"
+      );
       assert.equal(config.slotWindow.toString(), "0");
-      assert.equal(config.maxAmountPerSeconds.toString(), "0", "time rate limit disabled by default");
+      assert.equal(
+        config.maxAmountPerSeconds.toString(),
+        "0",
+        "time rate limit disabled by default"
+      );
       assert.equal(config.timeWindow.toString(), "0");
       assert.equal(config.slotWindowMinted.toString(), "0");
       assert.equal(config.timeWindowMinted.toString(), "0");
-      assert.isTrue(config.minBridgeAmount.eq(MIN_BRIDGE_AMOUNT), "min_bridge_amount initialized correctly");
-      assert.equal(config.nextOrderId.toString(), "0", "next_order_id starts at 0");
-      assert.equal(config.totalBurned.toString(), "0", "total_burned starts at 0");
+      assert.isTrue(
+        config.minBridgeAmount.eq(MIN_BRIDGE_AMOUNT),
+        "min_bridge_amount initialized correctly"
+      );
+      assert.equal(
+        config.nextOrderId.toString(),
+        "0",
+        "next_order_id starts at 0"
+      );
+      assert.equal(
+        config.totalBurned.toString(),
+        "0",
+        "total_burned starts at 0"
+      );
 
       const mintInfo = await getMint(
         connection,
@@ -712,7 +758,6 @@ describe("solana-bridge-program", () => {
     });
   });
 
-
   describe("redeem_voucher", () => {
     let recipientAta: PublicKey;
 
@@ -730,13 +775,18 @@ describe("solana-bridge-program", () => {
 
       const voucherId = new BN(voucherCounter++);
       const amount = new BN(100);
-      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId);
+      const message = buildVoucherMessage(
+        amount,
+        recipient.publicKey,
+        voucherId
+      );
       const sig = ed25519.sign(message, bridgeAuthority.secretKey.slice(0, 32));
-      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
-        publicKey: bridgeAuthority.publicKey.toBuffer(),
-        message,
-        signature: Buffer.from(sig),
-      });
+      const ed25519Ix =
+        anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+          publicKey: bridgeAuthority.publicKey.toBuffer(),
+          message,
+          signature: Buffer.from(sig),
+        });
       const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       try {
@@ -757,7 +807,10 @@ describe("solana-bridge-program", () => {
         tx.feePayer = recipient.publicKey;
         const { blockhash } = await connection.getLatestBlockhash();
         tx.recentBlockhash = blockhash;
-        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
+        await sendAndConfirmTransaction(connection, tx, [recipient], {
+          ...CONFIRMED_TX_OPTS,
+          skipPreflight: false,
+        });
         assert.fail("should have thrown");
       } catch (e: any) {
         const errText = (e.message || "") + " " + (e.logs || []).join(" ");
@@ -770,13 +823,18 @@ describe("solana-bridge-program", () => {
     it("InvalidAmount — amount=0 is rejected", async () => {
       const voucherId = new BN(voucherCounter++);
       const amount = new BN(0);
-      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId);
+      const message = buildVoucherMessage(
+        amount,
+        recipient.publicKey,
+        voucherId
+      );
       const sig = ed25519.sign(message, bridgeAuthority.secretKey.slice(0, 32));
-      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
-        publicKey: bridgeAuthority.publicKey.toBuffer(),
-        message,
-        signature: Buffer.from(sig),
-      });
+      const ed25519Ix =
+        anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+          publicKey: bridgeAuthority.publicKey.toBuffer(),
+          message,
+          signature: Buffer.from(sig),
+        });
       const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       try {
@@ -797,7 +855,10 @@ describe("solana-bridge-program", () => {
         tx.feePayer = recipient.publicKey;
         const { blockhash } = await connection.getLatestBlockhash();
         tx.recentBlockhash = blockhash;
-        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
+        await sendAndConfirmTransaction(connection, tx, [recipient], {
+          ...CONFIRMED_TX_OPTS,
+          skipPreflight: false,
+        });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.message || JSON.stringify(e)).to.include("InvalidAmount");
@@ -807,14 +868,19 @@ describe("solana-bridge-program", () => {
     it("wrong authority signature → rejected", async () => {
       const voucherId = new BN(voucherCounter++);
       const amount = new BN(100);
-      const message = buildVoucherMessage(amount, recipient.publicKey, voucherId);
+      const message = buildVoucherMessage(
+        amount,
+        recipient.publicKey,
+        voucherId
+      );
       const wrongKey = Keypair.generate();
       const sig = ed25519.sign(message, wrongKey.secretKey.slice(0, 32));
-      const ed25519Ix = anchor.web3.Ed25519Program.createInstructionWithPublicKey({
-        publicKey: bridgeAuthority.publicKey.toBuffer(),
-        message,
-        signature: Buffer.from(sig),
-      });
+      const ed25519Ix =
+        anchor.web3.Ed25519Program.createInstructionWithPublicKey({
+          publicKey: bridgeAuthority.publicKey.toBuffer(),
+          message,
+          signature: Buffer.from(sig),
+        });
       const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       try {
@@ -835,7 +901,10 @@ describe("solana-bridge-program", () => {
         tx.feePayer = recipient.publicKey;
         const { blockhash } = await connection.getLatestBlockhash();
         tx.recentBlockhash = blockhash;
-        await sendAndConfirmTransaction(connection, tx, [recipient], { commitment: "confirmed", skipPreflight: false });
+        await sendAndConfirmTransaction(connection, tx, [recipient], {
+          ...CONFIRMED_TX_OPTS,
+          skipPreflight: false,
+        });
         assert.fail("should have thrown");
       } catch (e: any) {
         assert.ok(e, "expected error for wrong signature");
@@ -844,7 +913,12 @@ describe("solana-bridge-program", () => {
 
     it("redeems voucher and increments total_minted_waln", async () => {
       const amount = new BN(1_000_000);
-      const txSig = await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount);
+      const txSig = await mintViaRedeemVoucher(
+        recipient,
+        recipient.publicKey,
+        recipientAta,
+        amount
+      );
       await connection.confirmTransaction(txSig, "confirmed");
 
       const tokenAccount = await getAccount(
@@ -853,17 +927,26 @@ describe("solana-bridge-program", () => {
         "confirmed",
         TOKEN_2022_PROGRAM_ID
       );
-      assert.isTrue(BigInt(tokenAccount.amount.toString()) >= BigInt(amount.toString()));
+      assert.isTrue(
+        BigInt(tokenAccount.amount.toString()) >= BigInt(amount.toString())
+      );
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.totalMintedWaln.gte(amount));
     });
 
     it("accumulates total_minted_waln across multiple redemptions", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       const secondAmount = new BN(500_000);
 
-      const accSig = await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, secondAmount);
+      const accSig = await mintViaRedeemVoucher(
+        recipient,
+        recipient.publicKey,
+        recipientAta,
+        secondAmount
+      );
       await connection.confirmTransaction(accSig, "confirmed");
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -874,14 +957,26 @@ describe("solana-bridge-program", () => {
       const amount = new BN(100);
       const voucherId = new BN(voucherCounter++);
 
-      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
-        voucherIdOverride: voucherId,
-      });
+      await mintViaRedeemVoucher(
+        recipient,
+        recipient.publicKey,
+        recipientAta,
+        amount,
+        {
+          voucherIdOverride: voucherId,
+        }
+      );
 
       try {
-        await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
-          voucherIdOverride: voucherId,
-        });
+        await mintViaRedeemVoucher(
+          recipient,
+          recipient.publicKey,
+          recipientAta,
+          amount,
+          {
+            voucherIdOverride: voucherId,
+          }
+        );
         assert.fail("should have thrown on double-spend");
       } catch (e: any) {
         assert.ok(e, "double-spend correctly rejected");
@@ -893,13 +988,26 @@ describe("solana-bridge-program", () => {
       const voucherId = new BN(voucherCounter++);
       const voucherRecordPda = findVoucherRecordPda(voucherId);
 
-      await mintViaRedeemVoucher(recipient, recipient.publicKey, recipientAta, amount, {
-        voucherIdOverride: voucherId,
-      });
+      await mintViaRedeemVoucher(
+        recipient,
+        recipient.publicKey,
+        recipientAta,
+        amount,
+        {
+          voucherIdOverride: voucherId,
+        }
+      );
 
       const accountInfo = await connection.getAccountInfo(voucherRecordPda);
-      assert.isNotNull(accountInfo, "voucher_record PDA must exist after redemption");
-      assert.equal(accountInfo!.data.length, 8, "marker account has only discriminator (8 bytes)");
+      assert.isNotNull(
+        accountInfo,
+        "voucher_record PDA must exist after redemption"
+      );
+      assert.equal(
+        accountInfo!.data.length,
+        8,
+        "marker account has only discriminator (8 bytes)"
+      );
     });
 
     it("supply integrity: on-chain token supply matches total_minted_waln after minting", async () => {
@@ -917,7 +1025,6 @@ describe("solana-bridge-program", () => {
       );
     });
   });
-
 
   describe("vote_update_config", () => {
     const baseParams = {
@@ -940,7 +1047,10 @@ describe("solana-bridge-program", () => {
     it("fails for a non-admin signer", async () => {
       try {
         await program.methods
-          .voteUpdateConfig({ ...baseParams, bridgeAuthority: newBridgeAuthority.publicKey })
+          .voteUpdateConfig({
+            ...baseParams,
+            bridgeAuthority: newBridgeAuthority.publicKey,
+          })
           .accountsPartial({ admin: outsider.publicKey })
           .signers([outsider])
           .rpc();
@@ -951,7 +1061,9 @@ describe("solana-bridge-program", () => {
     });
 
     it("1 vote does not apply the change (threshold=2)", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
 
       await voteConfig(admin1, {
         ...baseParams,
@@ -985,7 +1097,9 @@ describe("solana-bridge-program", () => {
       });
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.bridgeAuthority.equals(newBridgeAuthority.publicKey));
+      assert.isTrue(
+        config.bridgeAuthority.equals(newBridgeAuthority.publicKey)
+      );
       assert.deepEqual(config.configVotes, [false, false, false]);
     });
 
@@ -1012,14 +1126,21 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
+      assert.deepEqual(
+        config.configVotes,
+        [false, false, false],
+        "votes cleared after cleanup"
+      );
     });
 
     it("ConfigParamsMismatch — admin2 sends different params than admin1", async () => {
       await voteConfig(admin1, { ...baseParams, minBridgeAmount: new BN(150) });
 
       try {
-        await voteConfig(admin2, { ...baseParams, minBridgeAmount: new BN(200) });
+        await voteConfig(admin2, {
+          ...baseParams,
+          minBridgeAmount: new BN(200),
+        });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("ConfigParamsMismatch");
@@ -1032,17 +1153,27 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
+      assert.deepEqual(
+        config.configVotes,
+        [false, false, false],
+        "votes cleared after cleanup"
+      );
     });
 
     it("AdminIsBridgeAuthority — replace_admin with bridge_authority as new pubkey", async () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       const currentAuthority = config.bridgeAuthority;
 
-      await voteConfig(admin1, { ...baseParams, replaceAdmin: { index: 2, newPubkey: currentAuthority } });
+      await voteConfig(admin1, {
+        ...baseParams,
+        replaceAdmin: { index: 2, newPubkey: currentAuthority },
+      });
 
       try {
-        await voteConfig(admin2, { ...baseParams, replaceAdmin: { index: 2, newPubkey: currentAuthority } });
+        await voteConfig(admin2, {
+          ...baseParams,
+          replaceAdmin: { index: 2, newPubkey: currentAuthority },
+        });
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("AdminIsBridgeAuthority");
@@ -1054,8 +1185,14 @@ describe("solana-bridge-program", () => {
         .signers([admin1])
         .rpc();
 
-      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(configAfter.configVotes, [false, false, false], "votes cleared after cleanup");
+      const configAfter = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
+      assert.deepEqual(
+        configAfter.configVotes,
+        [false, false, false],
+        "votes cleared after cleanup"
+      );
     });
 
     it("InvalidRateLimitConfig — max_amount_per_slots > 0 with slot_window = 0", async () => {
@@ -1077,7 +1214,11 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.configVotes, [false, false, false], "votes cleared after cleanup");
+      assert.deepEqual(
+        config.configVotes,
+        [false, false, false],
+        "votes cleared after cleanup"
+      );
     });
   });
 
@@ -1109,7 +1250,11 @@ describe("solana-bridge-program", () => {
 
     it("NotVoted — admin revokes without having voted", async () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.configVotes, [false, false, false], "pre-condition: no pending votes");
+      assert.deepEqual(
+        config.configVotes,
+        [false, false, false],
+        "pre-condition: no pending votes"
+      );
 
       try {
         await program.methods
@@ -1127,7 +1272,11 @@ describe("solana-bridge-program", () => {
       await voteConfig(admin1, { ...baseParams, minBridgeAmount: new BN(200) });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.configVotes, [true, false, false], "vote recorded before revoke");
+      assert.deepEqual(
+        config.configVotes,
+        [true, false, false],
+        "vote recorded before revoke"
+      );
 
       await program.methods
         .revokeConfigVote()
@@ -1136,7 +1285,11 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.deepEqual(config.configVotes, [false, false, false], "vote cleared after revoke");
+      assert.deepEqual(
+        config.configVotes,
+        [false, false, false],
+        "vote cleared after revoke"
+      );
     });
 
     it("clears pending_config_hash when last vote is revoked", async () => {
@@ -1307,17 +1460,19 @@ describe("solana-bridge-program", () => {
 
     it("mint within time-based rate limit succeeds and tracks timeWindowMinted", async () => {
       const withinLimit = new BN(1_000_000);
-      await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, withinLimit);
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        withinLimit
+      );
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(
         config.timeWindowMinted.gtn(0),
         "timeWindowMinted incremented after mint"
       );
-      assert.equal(
-        config.timeWindowMinted.toString(),
-        withinLimit.toString()
-      );
+      assert.equal(config.timeWindowMinted.toString(), withinLimit.toString());
     });
 
     it("mint exceeding time-based rate limit fails with RateLimitExceeded", async () => {
@@ -1326,7 +1481,12 @@ describe("solana-bridge-program", () => {
       const overLimit = remaining.addn(1);
 
       try {
-        await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, overLimit);
+        await mintViaRedeemVoucher(
+          rateLimitRecipient,
+          rateLimitRecipient.publicKey,
+          rateLimitAta,
+          overLimit
+        );
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.message || JSON.stringify(e)).to.include("RateLimitExceeded");
@@ -1358,17 +1518,29 @@ describe("solana-bridge-program", () => {
     });
 
     it("mint within slot-based rate limit succeeds and tracks slotWindowMinted", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       const withinSlotLimit = new BN(500_000);
       assert.isTrue(
-        configBefore.slotWindowMinted.add(withinSlotLimit).lte(configBefore.maxAmountPerSlots),
+        configBefore.slotWindowMinted
+          .add(withinSlotLimit)
+          .lte(configBefore.maxAmountPerSlots),
         "amount must be within slot limit"
       );
 
-      await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, withinSlotLimit);
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        withinSlotLimit
+      );
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.slotWindowMinted.gtn(0), "slotWindowMinted incremented");
+      assert.isTrue(
+        config.slotWindowMinted.gtn(0),
+        "slotWindowMinted incremented"
+      );
     });
 
     it("disables time-based rate limit by setting maxAmountPerSeconds to 0", async () => {
@@ -1415,7 +1587,12 @@ describe("solana-bridge-program", () => {
 
     it("minting succeeds freely after both rate limits are disabled", async () => {
       const amount = new BN(2_000_000);
-      await mintViaRedeemVoucher(rateLimitRecipient, rateLimitRecipient.publicKey, rateLimitAta, amount);
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        amount
+      );
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.equal(
@@ -1467,8 +1644,15 @@ describe("solana-bridge-program", () => {
         expect(e.error?.errorCode?.code).to.equal("AlreadyPaused");
       }
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(config.mintPaused, "cycle 1: still paused after rejected 2nd disable");
-      assert.deepEqual(config.enableMintVotes, [true, false, false], "vote unchanged after rejected disable");
+      assert.isTrue(
+        config.mintPaused,
+        "cycle 1: still paused after rejected 2nd disable"
+      );
+      assert.deepEqual(
+        config.enableMintVotes,
+        [true, false, false],
+        "vote unchanged after rejected disable"
+      );
 
       await program.methods
         .voteEnable({ mint: {} })
@@ -1504,7 +1688,12 @@ describe("solana-bridge-program", () => {
       );
 
       const amount = new BN(10_000);
-      const cycleSig = await mintViaRedeemVoucher(cycleRecipient, cycleRecipient.publicKey, cycleAta, amount);
+      const cycleSig = await mintViaRedeemVoucher(
+        cycleRecipient,
+        cycleRecipient.publicKey,
+        cycleAta,
+        amount
+      );
       await connection.confirmTransaction(cycleSig, "confirmed");
 
       const tokenAccount = await getAccount(
@@ -1537,8 +1726,8 @@ describe("solana-bridge-program", () => {
 
   async function getActiveAuthority(): Promise<Keypair> {
     const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-    return [bridgeAuthority, newBridgeAuthority].find((kp) =>
-      kp && kp.publicKey.equals(config.bridgeAuthority)
+    return [bridgeAuthority, newBridgeAuthority].find(
+      (kp) => kp && kp.publicKey.equals(config.bridgeAuthority)
     )!;
   }
 
@@ -1563,7 +1752,12 @@ describe("solana-bridge-program", () => {
         TOKEN_2022_PROGRAM_ID
       );
 
-      await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+      await mintViaRedeemVoucher(
+        bridgeUser,
+        bridgeUser.publicKey,
+        bridgeUserAta,
+        MINT_TO_USER
+      );
 
       alienAddress = Array.from(Buffer.alloc(16).fill(0xab));
     });
@@ -1605,24 +1799,37 @@ describe("solana-bridge-program", () => {
     it("fails with amount = 0 (InvalidAmount) when user has zero balance", async () => {
       const zeroBalUser = Keypair.generate();
       await airdrop(connection, zeroBalUser.publicKey, 1);
-      await createAssociatedTokenAccount(
+      const zeroBalAta = await createAssociatedTokenAccount(
         connection,
         zeroBalUser,
         walnMint,
         zeroBalUser.publicKey,
-        undefined,
+        CONFIRMED_TX_OPTS,
         TOKEN_2022_PROGRAM_ID
       );
+      await getAccount(
+        connection,
+        zeroBalAta,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const orderPda = findOrderPda(config.nextOrderId);
+
       try {
         await program.methods
           .bridge(new BN(0), alienAddress)
-          .accountsPartial({
+          .accountsStrict({
             user: zeroBalUser.publicKey,
+            bridgeConfig: bridgeConfigPda,
             walnMint,
+            userTokenAccount: zeroBalAta,
+            order: orderPda,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
+            systemProgram: SystemProgram.programId,
           })
           .signers([zeroBalUser])
-          .rpc();
+          .rpc(CONFIRMED_TX_OPTS);
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidAmount");
@@ -1671,14 +1878,26 @@ describe("solana-bridge-program", () => {
 
     it("amount = 0 bridges all available tokens of the account", async () => {
       const userBalBefore = (
-        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+        await getAccount(
+          connection,
+          bridgeUserAta,
+          "confirmed",
+          TOKEN_2022_PROGRAM_ID
+        )
       ).amount;
       assert.isTrue(BigInt(userBalBefore) > 0n, "bridgeUser must have tokens");
 
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       const currentOrderId = configBefore.nextOrderId;
       const orderPda = findOrderPda(currentOrderId);
-      const mintInfoBefore = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
+      const mintInfoBefore = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
 
       const sig = await program.methods
         .bridge(new BN(0), alienAddress)
@@ -1692,39 +1911,74 @@ describe("solana-bridge-program", () => {
       await connection.confirmTransaction(sig, "confirmed");
 
       const userBalAfter = (
-        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+        await getAccount(
+          connection,
+          bridgeUserAta,
+          "confirmed",
+          TOKEN_2022_PROGRAM_ID
+        )
       ).amount;
       assert.equal(userBalAfter.toString(), "0", "entire balance burned");
 
       const order = await program.account.bridgeOrder.fetch(orderPda);
-      assert.equal(order.amount.toString(), userBalBefore.toString(), "order.amount equals full balance");
+      assert.equal(
+        order.amount.toString(),
+        userBalBefore.toString(),
+        "order.amount equals full balance"
+      );
 
-      const mintInfoAfter = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
+      const mintInfoAfter = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
       assert.equal(
         (mintInfoBefore.supply - mintInfoAfter.supply).toString(),
         userBalBefore.toString(),
         "on-chain supply decreased by full balance"
       );
 
-      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configAfter = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       assert.equal(
         configAfter.totalBurned.toString(),
-        configBefore.totalBurned.add(new BN(userBalBefore.toString())).toString(),
+        configBefore.totalBurned
+          .add(new BN(userBalBefore.toString()))
+          .toString(),
         "total_burned incremented by full balance"
       );
 
-      await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+      await mintViaRedeemVoucher(
+        bridgeUser,
+        bridgeUser.publicKey,
+        bridgeUserAta,
+        MINT_TO_USER
+      );
     });
 
     it("atomically burns tokens, creates BridgeOrder PDA, increments total_burned and reduces on-chain supply", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       const currentOrderId = configBefore.nextOrderId;
       const orderPda = findOrderPda(currentOrderId);
 
       const userBalBefore = (
-        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+        await getAccount(
+          connection,
+          bridgeUserAta,
+          "confirmed",
+          TOKEN_2022_PROGRAM_ID
+        )
       ).amount;
-      const mintInfoBefore = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
+      const mintInfoBefore = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
 
       const sig = await program.methods
         .bridge(BRIDGE_AMOUNT, alienAddress)
@@ -1737,7 +1991,9 @@ describe("solana-bridge-program", () => {
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
 
-      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configAfter = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
 
       assert.equal(
         configAfter.nextOrderId.toString(),
@@ -1746,13 +2002,33 @@ describe("solana-bridge-program", () => {
       );
 
       const order = await program.account.bridgeOrder.fetch(orderPda);
-      assert.equal(order.id.toString(), currentOrderId.toString(), "order.id correct");
-      assert.isTrue(order.sender.equals(bridgeUser.publicKey), "order.sender correct");
-      assert.equal(order.amount.toString(), BRIDGE_AMOUNT.toString(), "order.amount correct");
-      assert.deepEqual(Array.from(order.alienAddress), alienAddress, "order.alienAddress correct");
+      assert.equal(
+        order.id.toString(),
+        currentOrderId.toString(),
+        "order.id correct"
+      );
+      assert.isTrue(
+        order.sender.equals(bridgeUser.publicKey),
+        "order.sender correct"
+      );
+      assert.equal(
+        order.amount.toString(),
+        BRIDGE_AMOUNT.toString(),
+        "order.amount correct"
+      );
+      assert.deepEqual(
+        Array.from(order.alienAddress),
+        alienAddress,
+        "order.alienAddress correct"
+      );
 
       const userBalAfter = (
-        await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+        await getAccount(
+          connection,
+          bridgeUserAta,
+          "confirmed",
+          TOKEN_2022_PROGRAM_ID
+        )
       ).amount;
       assert.equal(
         (userBalBefore - userBalAfter).toString(),
@@ -1760,7 +2036,12 @@ describe("solana-bridge-program", () => {
         "user wALN balance decreased by BRIDGE_AMOUNT (tokens burned)"
       );
 
-      const mintInfoAfter = await getMint(connection, walnMint, "confirmed", TOKEN_2022_PROGRAM_ID);
+      const mintInfoAfter = await getMint(
+        connection,
+        walnMint,
+        "confirmed",
+        TOKEN_2022_PROGRAM_ID
+      );
       assert.equal(
         (mintInfoBefore.supply - mintInfoAfter.supply).toString(),
         BRIDGE_AMOUNT.toString(),
@@ -1781,7 +2062,9 @@ describe("solana-bridge-program", () => {
     });
 
     it("Order PDA persists after bridge (never closed)", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       const currentOrderId = configBefore.nextOrderId;
       const orderPda = findOrderPda(currentOrderId);
 
@@ -1797,11 +2080,16 @@ describe("solana-bridge-program", () => {
       await connection.confirmTransaction(sig, "confirmed");
 
       const accountInfo = await connection.getAccountInfo(orderPda);
-      assert.isNotNull(accountInfo, "Order PDA must persist indefinitely after bridge");
+      assert.isNotNull(
+        accountInfo,
+        "Order PDA must persist indefinitely after bridge"
+      );
     });
 
     it("multiple bridge calls each create distinct Order PDAs and increment next_order_id", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configBefore = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       const idBefore = configBefore.nextOrderId;
 
       const sig1 = await program.methods
@@ -1826,15 +2114,21 @@ describe("solana-bridge-program", () => {
         .rpc();
       await connection.confirmTransaction(sig2, "confirmed");
 
-      const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const configAfter = await program.account.bridgeConfig.fetch(
+        bridgeConfigPda
+      );
       assert.equal(
         configAfter.nextOrderId.toString(),
         idBefore.addn(2).toString(),
         "next_order_id incremented by 2"
       );
 
-      const order1 = await program.account.bridgeOrder.fetch(findOrderPda(idBefore));
-      const order2 = await program.account.bridgeOrder.fetch(findOrderPda(idBefore.addn(1)));
+      const order1 = await program.account.bridgeOrder.fetch(
+        findOrderPda(idBefore)
+      );
+      const order2 = await program.account.bridgeOrder.fetch(
+        findOrderPda(idBefore.addn(1))
+      );
       assert.equal(order1.id.toString(), idBefore.toString());
       assert.equal(order2.id.toString(), idBefore.addn(1).toString());
     });
