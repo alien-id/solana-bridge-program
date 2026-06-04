@@ -64,6 +64,15 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidParam
     );
 
+    // The supply-integrity check assumes accounting starts from zero
+    // (total_minted_waln = total_burned = 0). A mint that already has supply at
+    // init would make on_chain_supply > expected_supply on the first redeem/bridge
+    // and immediately trip the breaker, so require a fresh, empty mint.
+    require!(
+        ctx.accounts.waln_mint.supply == 0,
+        BridgeError::InvalidParam
+    );
+
     if params.max_amount_per_slots > 0 {
         require!(params.slot_window > 0, BridgeError::InvalidRateLimitConfig);
     }

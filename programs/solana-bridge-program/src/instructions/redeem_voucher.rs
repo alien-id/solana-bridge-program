@@ -7,9 +7,9 @@ use anchor_lang::solana_program::sysvar::instructions::{
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS, VOUCHER_SEED};
+use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, VOUCHER_SEED};
 use crate::errors::BridgeError;
-use crate::events::{VoucherRedeemed, SupplyMismatchPaused};
+use crate::events::VoucherRedeemed;
 use crate::state::{BridgeConfig, VoucherRecord};
 
 #[derive(Accounts)]
@@ -68,7 +68,9 @@ pub struct RedeemVoucher<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
-/// Signed message = SHA-256(amount_le8 || recipient_32 || voucher_id_le8) → 32 bytes
+/// Signed message = SHA-256(amount_be8 || recipient_32 || voucher_id_be8) → 32 bytes
+/// (`amount` and `voucher_id` are big-endian — see `to_be_bytes()` below; the
+/// off-chain signer MUST match this byte order or verification will fail.)
 
 fn verify_ed25519_ix(
     instructions_sysvar: &AccountInfo,
@@ -173,10 +175,16 @@ pub fn handler(
         let expected_supply = config.total_minted_waln
             .checked_sub(config.total_burned)
             .ok_or(BridgeError::Overflow)?;
-        if on_chain_supply != expected_supply {
-            config.mint_paused = true;
-            config.enable_mint_votes = [false; NUM_ADMINS];
-            emit!(SupplyMismatchPaused { on_chain_supply, expected_supply });
+        // Over-supply means tokens exist that this bridge never minted — a genuine
+        // integrity violation, so refuse to mint more. We revert (rather than latch
+        // `mint_paused` and return Ok) because this instruction `init`s the
+        // voucher_record: returning Ok without minting would consume the one-time
+        // voucher id while delivering nothing. The revert rolls back that init,
+        // keeping the voucher redeemable once the anomaly is resolved. An
+        // under-supply (on_chain < expected) is benign (external burns) and, by
+        // design, no longer blocks redemption. A persistent over-supply is latched
+        // into `mint_paused` by the bridge path; redeems revert here regardless.
+        if on_chain_supply > expected_supply {
             return Err(error!(BridgeError::SupplyMismatch));
         }
     }

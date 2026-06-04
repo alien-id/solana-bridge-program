@@ -164,11 +164,20 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
             .checked_sub(config.total_burned)
             .ok_or(BridgeError::Overflow)?;
 
-        if on_chain_supply != expected_supply {
+        // Only an *over*-supply (more tokens in existence than the bridge has
+        // accounted for) signals an unauthorized mint and warrants halting.
+        // An under-supply (on_chain < expected) is benign: it just means holders
+        // burned tokens directly through the token program, reducing only their
+        // own balance with no solvency impact. Treating `!=` as the trigger let
+        // anyone freeze the bridge by burning a single unit out-of-band, so we
+        // compare strictly greater-than instead.
+        if on_chain_supply > expected_supply {
+            // Latch the pause persistently. This instruction returns Ok below,
+            // so the write survives (a `return Err` here would roll it back).
+            // The user's burn + order entry are legitimate and stay committed.
             config.mint_paused = true;
             config.enable_mint_votes = [false; NUM_ADMINS];
             emit!(SupplyMismatchPaused { on_chain_supply, expected_supply });
-            return Err(error!(BridgeError::SupplyMismatch));
         }
     }
 
