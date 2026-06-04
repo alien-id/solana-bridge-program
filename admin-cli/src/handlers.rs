@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
     instructions::update_config::{UpdateConfigParams, ReplaceAdmin},
-    state::{BridgeConfig, OrderEntry, PauseTarget, PAGE_CAPACITY},
+    state::{BridgeConfig, OrderEntry, PauseTarget, read_count},
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
@@ -56,7 +56,7 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         config.min_bridge_amount as f64 / 1e9
     );
     println!("Order Count:           {}", derive_order_count(&config));
-    println!("Current Page:          {}", config.total_orders / PAGE_CAPACITY as u64);
+    println!("Current Page:          {}", config.current_page);
 
     println!("\n--- Balances ---");
     println!(
@@ -419,20 +419,31 @@ pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Resu
         ));
     }
 
-    let capacity = PAGE_CAPACITY as u64;
-    let page_index = order_id / capacity;
-    let offset = (order_id % capacity) as usize;
-    let (page_pubkey, _) = get_order_page_address(&program_id, page_index);
-
-    let data = program
-        .rpc()
-        .get_account_data(&page_pubkey)
-        .map_err(|_| anyhow!(
-            "Order page {} not found at {} for order {}.",
-            page_index,
-            page_pubkey,
-            order_id
-        ))?;
+    // Positioning is no longer derivable from order_id (pages are self-describing
+    // and may differ in capacity). Walk pages in order, accumulating each page's
+    // own count, until the page holding this global order index is found.
+    let rpc = program.rpc();
+    let mut page_index = 0u64;
+    let mut base = 0u64;
+    let (page_pubkey, offset, data) = loop {
+        let (page_pubkey, _) = get_order_page_address(&program_id, page_index);
+        let data = rpc
+            .get_account_data(&page_pubkey)
+            .map_err(|_| anyhow!(
+                "Order page {} not found at {} while locating order {}.",
+                page_index,
+                page_pubkey,
+                order_id
+            ))?;
+        let count = read_count(&data)
+            .map_err(|e| anyhow!("Order page {} has a bad header: {:?}", page_index, e))?
+            as u64;
+        if order_id < base + count {
+            break (page_pubkey, (order_id - base) as usize, data);
+        }
+        base += count;
+        page_index += 1;
+    };
 
     let entry = OrderEntry::decode_from(&data, offset)
         .map_err(|e| anyhow!("Failed to decode order {} (page {}): {:?}", order_id, page_index, e))?;
@@ -476,7 +487,9 @@ pub fn handle_bridge(
         );
 
     let total_orders = derive_order_count(&config);
-    let page_hint = total_orders / PAGE_CAPACITY as u64;
+    // page_hint is the active page cursor; the program accepts current_page or
+    // current_page + 1 and the +1 (hi) account covers a roll-over in flight.
+    let page_hint = config.current_page;
     let (order_page_lo, _) = get_order_page_address(&program_id, page_hint);
     let (order_page_hi, _) = get_order_page_address(&program_id, page_hint + 1);
 

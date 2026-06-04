@@ -1728,24 +1728,24 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  // ---- paged-order helpers (v3 model: total_orders + page_hint) ----
+  // ---- paged-order helpers (v4 model: current_page cursor; positioning
+  // decoupled from total_orders) ----
 
   async function getBridgePageAccounts() {
     const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-    return bridgePageAccounts(program.programId, BigInt(config.totalOrders.toString()));
+    return bridgePageAccounts(program.programId, BigInt(config.currentPage.toString()));
   }
 
-  // page_hint = floor(total_orders / PAGE_CAPACITY): the page where the next order lands.
+  // page_hint = bridge_config.current_page: the active page cursor the program validates against.
   async function getPageHint(): Promise<BN> {
     const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-    const totalOrders = BigInt(config.totalOrders.toString());
-    return new BN((totalOrders / BigInt(PAGE_CAPACITY)).toString());
+    return new BN(config.currentPage.toString());
   }
 
   // Accounts for every bridge() call. Pass alongside `await getPageHint()` as the 3rd method arg.
   async function bridgeAccounts(user: PublicKey) {
     const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-    const pages = bridgePageAccounts(program.programId, BigInt(config.totalOrders.toString()));
+    const pages = bridgePageAccounts(program.programId, BigInt(config.currentPage.toString()));
     return {
       user,
       walnMint,

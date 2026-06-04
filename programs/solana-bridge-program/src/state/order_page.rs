@@ -1,8 +1,11 @@
 //! Raw byte schema for an append-only orders page (v2: fixed-size pages).
 //!
 //! A page is one PDA account of fixed size `PAGE_LEN`, never reallocated. Orders
-//! are fixed-size entries packed by byte offset; the order id is implicit in the
-//! entry's position (`page_index * PAGE_CAPACITY + in_page_index`). We never
+//! are fixed-size entries packed by byte offset. An order's location is the pair
+//! (`page_index`, `in_page_offset`); pages fill sequentially and each page stores
+//! its own `count`/`capacity`, so a reader walks pages by their self-described
+//! counts rather than dividing a global counter by a constant capacity (which
+//! would break the moment a future page uses a different entry size). We never
 //! Borsh-deserialize the whole account — it is treated as a raw byte buffer with
 //! the hand-rolled schema below, shared verbatim with the relayer.
 
@@ -12,10 +15,16 @@ pub const PAGE_DISCRIMINATOR: [u8; 8] = *b"ORDRPAGE";
 // ---- header (little-endian) ----
 //   [0..8]    discriminator
 //   [8..12]   count      : u32   (entries written in THIS page == in-page offset cursor)
-// The page index is NOT stored: it is implied by the PDA seed and derivable from
-// any order id (base_order_id = page_index * PAGE_CAPACITY).
+//   [12..16]  capacity   : u32   (max entries THIS page can hold — self-describing)
+//   [16..18]  entry_len  : u16   (bytes per entry on THIS page — self-describing)
+// The page index is NOT stored: it is implied by the PDA seed. `capacity` and
+// `entry_len` are stamped per page so readers (and the roll-over check) never have
+// to assume a single global, eternal `PAGE_CAPACITY`: a future entry-size change
+// only affects pages created afterwards, and old pages keep their own width.
 pub const HEADER_COUNT_OFF: usize = 8;
-pub const HEADER_LEN: usize = 12;
+pub const HEADER_CAPACITY_OFF: usize = 12;
+pub const HEADER_ENTRY_LEN_OFF: usize = 16;
+pub const HEADER_LEN: usize = 18;
 
 // ---- per-entry layout (packed, no alignment padding) ----
 //   [0..2]    version : u16
@@ -56,13 +65,18 @@ pub enum OrderPageError {
     UnsupportedVersion(u16),
 }
 
-/// Write a fresh page header: discriminator + `count = 0`.
+/// Write a fresh page header: discriminator, `count = 0`, and this build's
+/// `capacity` / `entry_len` so the page is self-describing.
 pub fn write_header(page: &mut [u8]) -> Result<(), OrderPageError> {
     if page.len() < HEADER_LEN {
         return Err(OrderPageError::BadPageHeader);
     }
     page[0..8].copy_from_slice(&PAGE_DISCRIMINATOR);
     page[HEADER_COUNT_OFF..HEADER_COUNT_OFF + 4].copy_from_slice(&0u32.to_le_bytes());
+    page[HEADER_CAPACITY_OFF..HEADER_CAPACITY_OFF + 4]
+        .copy_from_slice(&(PAGE_CAPACITY as u32).to_le_bytes());
+    page[HEADER_ENTRY_LEN_OFF..HEADER_ENTRY_LEN_OFF + 2]
+        .copy_from_slice(&(ENTRY_LEN as u16).to_le_bytes());
     Ok(())
 }
 
@@ -73,6 +87,30 @@ pub fn read_count(page: &[u8]) -> Result<u32, OrderPageError> {
     }
     Ok(u32::from_le_bytes(
         page[HEADER_COUNT_OFF..HEADER_COUNT_OFF + 4]
+            .try_into()
+            .unwrap(),
+    ))
+}
+
+/// Read this page's self-described capacity (max entries it can hold).
+pub fn read_capacity(page: &[u8]) -> Result<u32, OrderPageError> {
+    if page.len() < HEADER_LEN || page[0..8] != PAGE_DISCRIMINATOR {
+        return Err(OrderPageError::BadPageHeader);
+    }
+    Ok(u32::from_le_bytes(
+        page[HEADER_CAPACITY_OFF..HEADER_CAPACITY_OFF + 4]
+            .try_into()
+            .unwrap(),
+    ))
+}
+
+/// Read this page's self-described entry length (bytes per entry).
+pub fn read_entry_len(page: &[u8]) -> Result<u16, OrderPageError> {
+    if page.len() < HEADER_LEN || page[0..8] != PAGE_DISCRIMINATOR {
+        return Err(OrderPageError::BadPageHeader);
+    }
+    Ok(u16::from_le_bytes(
+        page[HEADER_ENTRY_LEN_OFF..HEADER_ENTRY_LEN_OFF + 2]
             .try_into()
             .unwrap(),
     ))

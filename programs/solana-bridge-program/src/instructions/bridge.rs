@@ -7,7 +7,8 @@ use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS, ORDER_PAGE_SEED};
 use crate::errors::BridgeError;
 use crate::events::{BridgeOrderCreated, SupplyMismatchPaused};
 use crate::state::{
-    BridgeConfig, OrderEntry, ENTRY_VERSION, PAGE_CAPACITY, PAGE_LEN, write_count, write_header,
+    BridgeConfig, OrderEntry, ENTRY_VERSION, PAGE_LEN, read_capacity, read_count, write_count,
+    write_header,
 };
 
 #[derive(Accounts)]
@@ -39,8 +40,8 @@ pub struct Bridge<'info> {
     pub user_token_account: InterfaceAccount<'info, TokenAccount>,
 
     /// CHECK: raw byte buffer; seeds bind it to page_hint. Created lazily on
-    /// first write to this page. The client passes page_hint = total_orders / PAGE_CAPACITY
-    /// so this account is valid whether the order lands here or overflows to order_page_hi.
+    /// first write to this page. The client passes page_hint = bridge_config.current_page
+    /// so this account is valid whether the order lands here or rolls over to order_page_hi.
     #[account(
         mut,
         seeds = [ORDER_PAGE_SEED, &page_hint.to_le_bytes()],
@@ -49,8 +50,8 @@ pub struct Bridge<'info> {
     pub order_page_lo: UncheckedAccount<'info>,
 
     /// CHECK: raw byte buffer; seeds bind it to page_hint + 1. Covers the case
-    /// where concurrent transactions push total_orders past a page boundary and
-    /// this order lands one page ahead of the hint. `wrapping_add` keeps the seed
+    /// where other transactions filled the active page and advanced current_page
+    /// one page ahead of the client's hint. `wrapping_add` keeps the seed
     /// derivation panic-free for adversarial page_hint == u64::MAX; the handler
     /// rejects that case cleanly via `checked_add`.
     #[account(
@@ -81,56 +82,87 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     require!(amount >= config.min_bridge_amount, BridgeError::AmountBelowMinimum);
 
-    // Atomically claim an order slot from the monotonic counter.
-    // order_id is exclusively owned by this transaction after this point.
+    // Global, layout-independent sequence number. With positioning decoupled
+    // below, this is now only a unique id / running statistic — it no longer
+    // dictates which page or offset the order lands on.
     let order_id = config.total_orders;
     config.total_orders = config.total_orders.checked_add(1).ok_or(BridgeError::Overflow)?;
 
-    let actual_page   = order_id / PAGE_CAPACITY as u64;
-    let actual_offset = (order_id % PAGE_CAPACITY as u64) as u32;
-
-    // page_hint must equal the page this order lands on, or be one page behind
-    // (valid when concurrent txs pushed the counter past a page boundary before
-    // this tx executed — the hi account covers the overflow). checked_add gives a
-    // clean InvalidPageHint instead of a panic when page_hint == u64::MAX.
+    // Positioning is driven by config.current_page plus each page's self-described
+    // header (count / capacity), NOT by order_id / PAGE_CAPACITY. A future entry-size
+    // (capacity) change therefore only affects pages created afterwards; historical
+    // pages keep their own width and stay addressable.
+    //
+    // The client passes page_hint = its read of config.current_page. Between that
+    // read and execution the active page may have filled and rolled forward by one,
+    // so we accept current_page == page_hint or page_hint + 1 and select the matching
+    // pre-declared account. checked_add keeps page_hint == u64::MAX panic-free.
     let hint_hi = page_hint.checked_add(1).ok_or(BridgeError::InvalidPageHint)?;
+    let current_page = config.current_page;
     require!(
-        actual_page == page_hint || actual_page == hint_hi,
+        current_page == page_hint || current_page == hint_hi,
         BridgeError::InvalidPageHint
     );
 
-    // Select the target page account
-    let (target_ai, target_bump) = if actual_page == page_hint {
+    let user_ai   = ctx.accounts.user.to_account_info();
+    let system_ai = ctx.accounts.system_program.to_account_info();
+
+    // Resolve the account backing config.current_page.
+    let (cur_ai, cur_bump) = if current_page == page_hint {
         (ctx.accounts.order_page_lo.to_account_info(), ctx.bumps.order_page_lo)
     } else {
         (ctx.accounts.order_page_hi.to_account_info(), ctx.bumps.order_page_hi)
     };
 
-    let user_ai   = ctx.accounts.user.to_account_info();
-    let system_ai = ctx.accounts.system_program.to_account_info();
-
-    // Lazily create the page on first write (page 0 on program init, or any new page after overflow).
-    if target_ai.data_is_empty() {
-        create_page(
-            &target_ai,
-            &user_ai,
-            &system_ai,
-            actual_page,
-            target_bump,
-            ctx.program_id,
-        )?;
+    // Create the active page lazily, then read its self-described fill state.
+    if cur_ai.data_is_empty() {
+        create_page(&cur_ai, &user_ai, &system_ai, current_page, cur_bump, ctx.program_id)?;
     }
+    let (cur_count, cur_capacity) = {
+        let data = cur_ai.try_borrow_data()?;
+        (
+            read_count(&data).map_err(|_| error!(BridgeError::InvalidOrderPage))?,
+            read_capacity(&data).map_err(|_| error!(BridgeError::InvalidOrderPage))?,
+        )
+    };
 
-    // Write the entry and bump the page's own count.
-    // actual_offset == the page's current count because total_orders is the
-    // sole authority on ordering; no gaps can exist.
+    // Choose the write target: the current page if it has room, otherwise roll
+    // forward exactly one page. The roll target (current_page + 1) must be the
+    // pre-declared hi account, which is only present when current_page == page_hint;
+    // otherwise the client's hint is too stale and must be refreshed.
+    let (target_ai, target_page, target_offset) = if cur_count < cur_capacity {
+        (cur_ai, current_page, cur_count)
+    } else {
+        require!(current_page == page_hint, BridgeError::InvalidPageHint);
+
+        let next_ai = ctx.accounts.order_page_hi.to_account_info();
+        let next_bump = ctx.bumps.order_page_hi;
+        let next_page = current_page.checked_add(1).ok_or(BridgeError::Overflow)?; // == hint_hi
+
+        if next_ai.data_is_empty() {
+            create_page(&next_ai, &user_ai, &system_ai, next_page, next_bump, ctx.program_id)?;
+        }
+        let next_offset = {
+            let data = next_ai.try_borrow_data()?;
+            let cap = read_capacity(&data).map_err(|_| error!(BridgeError::InvalidOrderPage))?;
+            let cnt = read_count(&data).map_err(|_| error!(BridgeError::InvalidOrderPage))?;
+            require!(cnt < cap, BridgeError::InvalidPageHint);
+            cnt
+        };
+
+        // Advance the persistent cursor so later orders start from the new page.
+        config.current_page = next_page;
+        (next_ai, next_page, next_offset)
+    };
+
+    // Append the entry at the page's own current count and bump that count.
     {
         let mut data = target_ai.try_borrow_mut_data()?;
         let entry = OrderEntry { version: ENTRY_VERSION, amount, alien_address };
         entry
-            .encode_into(&mut data, actual_offset as usize)
+            .encode_into(&mut data, target_offset as usize)
             .map_err(|_| error!(BridgeError::InvalidOrderPage))?;
-        write_count(&mut data, actual_offset + 1)
+        write_count(&mut data, target_offset + 1)
             .map_err(|_| error!(BridgeError::InvalidOrderPage))?;
     }
 
@@ -183,8 +215,8 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     emit!(BridgeOrderCreated {
         order_id,
-        page_index: actual_page,
-        offset: actual_offset,
+        page_index: target_page,
+        offset: target_offset,
         sender: ctx.accounts.user.key(),
         amount,
         alien_address,

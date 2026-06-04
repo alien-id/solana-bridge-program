@@ -120,6 +120,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.min_bridge_amount = params.min_bridge_amount;
     config.supply_check_enabled = true;
     config.total_orders = 0;
+    config.current_page = 0;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(
