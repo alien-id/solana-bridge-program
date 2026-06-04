@@ -30,6 +30,8 @@ pub struct BurnUnpaused {
 #[event]
 pub struct BridgeOrderCreated {
     pub order_id: u64,
+    pub page_index: u64,
+    pub offset: u32,
     pub sender: Pubkey,
     pub amount: u64,
     pub alien_address: [u8; 16],

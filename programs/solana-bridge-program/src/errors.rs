@@ -52,4 +52,8 @@ pub enum BridgeError {
     InvalidAdminIndex,
     #[msg("Migration already applied: account is already at the expected size")]
     AlreadyMigrated,
+    #[msg("Order page account has an invalid layout or discriminator")]
+    InvalidOrderPage,
+    #[msg("page_hint must equal the page where this order lands (or one page behind)")]
+    InvalidPageHint,
 }

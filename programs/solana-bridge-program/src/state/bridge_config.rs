@@ -31,7 +31,7 @@ pub struct BridgeConfig {
     pub time_window_start: i64,
     pub time_window_minted: u64,
     pub total_burned: u64,
-    pub next_order_id: u64,
     pub min_bridge_amount: u64,
     pub supply_check_enabled: bool,
+    pub total_orders: u64,
 }
