@@ -13,6 +13,6 @@ pub(crate) fn get_order_address(program_id: &Pubkey, order_id: u64) -> (Pubkey, 
     Pubkey::find_program_address(&[ORDER_SEED, &order_id.to_le_bytes()], program_id)
 }
 
-pub(crate) fn get_voucher_address(program_id: &Pubkey, voucher_id: u64) -> (Pubkey, u8) {
-    Pubkey::find_program_address(&[VOUCHER_SEED, &voucher_id.to_le_bytes()], program_id)
+pub(crate) fn get_voucher_address(program_id: &Pubkey, voucher_id: &[u8; 32]) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[VOUCHER_SEED, voucher_id.as_ref()], program_id)
 }
