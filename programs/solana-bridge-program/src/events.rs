@@ -1,13 +1,6 @@
 use anchor_lang::prelude::*;
 
 #[event]
-pub struct WalnMinted {
-    pub recipient: Pubkey,
-    pub amount: u64,
-    pub total_minted: u64,
-}
-
-#[event]
 pub struct MintPaused {
     pub actor: Pubkey,
 }

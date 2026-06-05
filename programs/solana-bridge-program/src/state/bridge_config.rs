@@ -1,5 +1,6 @@
 use anchor_lang::prelude::*;
 use crate::constants::NUM_ADMINS;
+use crate::state::RateLimit;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq)]
 pub enum PauseTarget {
@@ -22,16 +23,12 @@ pub struct BridgeConfig {
     pub enable_burn_votes: [bool; NUM_ADMINS],
     pub config_votes: [bool; NUM_ADMINS],
     pub pending_config_hash: [u8; 32],
-    pub max_amount_per_slots: u64,
-    pub slot_window: u64,
-    pub max_amount_per_seconds: u64,
-    pub time_window: i64,
-    pub slot_window_start: u64,
-    pub slot_window_minted: u64,
-    pub time_window_start: i64,
-    pub time_window_minted: u64,
     pub total_burned: u64,
     pub next_order_id: u64,
     pub min_bridge_amount: u64,
     pub supply_check_enabled: bool,
+    pub per_tx_cap_mint: u64,
+    pub per_tx_cap_burn: u64,
+    pub mint_rate: RateLimit,
+    pub burn_rate: RateLimit,
 }

@@ -15,10 +15,12 @@ pub struct ReplaceAdmin {
 pub struct UpdateConfigParams {
     pub enable_threshold: Option<u8>,
     pub bridge_authority: Option<Pubkey>,
-    pub max_amount_per_slots: Option<u64>,
-    pub slot_window: Option<u64>,
-    pub max_amount_per_seconds: Option<u64>,
-    pub time_window: Option<i64>,
+    pub mint_rate_limit: Option<u64>,
+    pub mint_rate_duration: Option<i64>,
+    pub burn_rate_limit: Option<u64>,
+    pub burn_rate_duration: Option<i64>,
+    pub per_tx_cap_mint: Option<u64>,
+    pub per_tx_cap_burn: Option<u64>,
     pub min_bridge_amount: Option<u64>,
     pub replace_admin: Option<ReplaceAdmin>,
     pub supply_check_enabled: Option<bool>,
@@ -74,9 +76,6 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
     if let Some(authority) = params.bridge_authority {
         require!(authority != Pubkey::default(), BridgeError::InvalidPubkey);
     }
-    if let Some(time_window) = params.time_window {
-        require!(time_window >= 0, BridgeError::InvalidParam);
-    }
     if let Some(replace) = &params.replace_admin {
         require!(replace.new_pubkey != Pubkey::default(), BridgeError::InvalidPubkey);
     }
@@ -103,25 +102,33 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         if let Some(authority) = params.bridge_authority {
             config.bridge_authority = authority;
         }
-        if let Some(max_amount_per_slots) = params.max_amount_per_slots {
-            config.max_amount_per_slots = max_amount_per_slots;
-            config.slot_window_start = 0;
-            config.slot_window_minted = 0;
+        if let Some(v) = params.mint_rate_limit {
+            config.mint_rate.limit = v;
+            config.mint_rate.remaining = v;
+            config.mint_rate.last_ts = 0;
         }
-        if let Some(slot_window) = params.slot_window {
-            config.slot_window = slot_window;
-            config.slot_window_start = 0;
-            config.slot_window_minted = 0;
+        if let Some(v) = params.mint_rate_duration {
+            config.mint_rate.duration = v;
+            config.mint_rate.remaining = config.mint_rate.limit;
+            config.mint_rate.last_ts = 0;
         }
-        if let Some(max_amount_per_seconds) = params.max_amount_per_seconds {
-            config.max_amount_per_seconds = max_amount_per_seconds;
-            config.time_window_start = 0;
-            config.time_window_minted = 0;
+        if let Some(v) = params.burn_rate_limit {
+            config.burn_rate.limit = v;
+            config.burn_rate.remaining = v;
+            config.burn_rate.last_ts = 0;
         }
-        if let Some(time_window) = params.time_window {
-            config.time_window = time_window;
-            config.time_window_start = 0;
-            config.time_window_minted = 0;
+        if let Some(v) = params.burn_rate_duration {
+            config.burn_rate.duration = v;
+            config.burn_rate.remaining = config.burn_rate.limit;
+            config.burn_rate.last_ts = 0;
+        }
+        if let Some(v) = params.per_tx_cap_mint {
+            require!(v > 0, BridgeError::InvalidParam);
+            config.per_tx_cap_mint = v;
+        }
+        if let Some(v) = params.per_tx_cap_burn {
+            require!(v > 0, BridgeError::InvalidParam);
+            config.per_tx_cap_burn = v;
         }
         if let Some(min_bridge_amount) = params.min_bridge_amount {
             config.min_bridge_amount = min_bridge_amount;
@@ -130,12 +137,8 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
             config.supply_check_enabled = supply_check_enabled;
         }
 
-        if config.max_amount_per_slots > 0 {
-            require!(config.slot_window > 0, BridgeError::InvalidRateLimitConfig);
-        }
-        if config.max_amount_per_seconds > 0 {
-            require!(config.time_window > 0, BridgeError::InvalidRateLimitConfig);
-        }
+        config.mint_rate.validate_config()?;
+        config.burn_rate.validate_config()?;
 
         if let Some(replace) = &params.replace_admin {
             let idx = replace.index as usize;

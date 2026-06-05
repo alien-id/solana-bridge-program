@@ -85,7 +85,6 @@ The contract tracks `total_minted_waln` and `total_burned` internally. Before ea
 
 | Event | Emitted when |
 |---|---|
-| `WalnMinted` | wALN successfully minted |
 | `BridgeOrderCreated` | New bridge-back order created |
 | `OrderExecuted` | Order fulfilled and wALN burned |
 | `OrderCancelled` | Order cancelled and wALN returned |

@@ -65,6 +65,15 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16]) -
 
     require!(amount >= config.min_bridge_amount, BridgeError::AmountBelowMinimum);
 
+    require!(
+        config.per_tx_cap_burn > 0 && amount <= config.per_tx_cap_burn,
+        BridgeError::PerTxCapExceeded
+    );
+
+    let now = Clock::get()?.unix_timestamp;
+
+    config.burn_rate.consume(now, amount)?;
+
     let order_id = config.next_order_id;
     config.next_order_id = config.next_order_id.checked_add(1).ok_or(BridgeError::Overflow)?;
 

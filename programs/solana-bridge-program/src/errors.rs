@@ -52,4 +52,6 @@ pub enum BridgeError {
     InvalidAdminIndex,
     #[msg("Migration already applied: account is already at the expected size")]
     AlreadyMigrated,
+    #[msg("Amount exceeds the maximum allowed per transaction")]
+    PerTxCapExceeded,
 }

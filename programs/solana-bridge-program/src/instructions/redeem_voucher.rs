@@ -181,46 +181,18 @@ pub fn handler(
         }
     }
 
-    let current_slot = clock.slot;
+    require!(
+        config.per_tx_cap_mint > 0 && amount <= config.per_tx_cap_mint,
+        BridgeError::PerTxCapExceeded
+    );
 
-    if config.max_amount_per_slots > 0 {
-        if current_slot.saturating_sub(config.slot_window_start) >= config.slot_window {
-            config.slot_window_start = current_slot;
-            config.slot_window_minted = 0;
-        }
-        require!(
-            config.slot_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)? <= config.max_amount_per_slots,
-            BridgeError::RateLimitExceeded
-        );
-    } else {
-        config.slot_window_minted = 0;
-    }
-
-    if config.max_amount_per_seconds > 0 {
-        if now.saturating_sub(config.time_window_start) >= config.time_window {
-            config.time_window_start = now;
-            config.time_window_minted = 0;
-        }
-        require!(
-            config.time_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)? <= config.max_amount_per_seconds,
-            BridgeError::RateLimitExceeded
-        );
-    } else {
-        config.time_window_minted = 0;
-    }
+    config.mint_rate.consume(now, amount)?;
 
     let new_total = config
         .total_minted_waln
         .checked_add(amount)
         .ok_or(BridgeError::Overflow)?;
     config.total_minted_waln = new_total;
-
-    if config.max_amount_per_slots > 0 {
-        config.slot_window_minted = config.slot_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)?;
-    }
-    if config.max_amount_per_seconds > 0 {
-        config.time_window_minted = config.time_window_minted.checked_add(amount).ok_or(BridgeError::Overflow)?;
-    }
 
     let bump = config.mint_authority_bump;
     let seeds: &[&[u8]] = &[MINT_AUTHORITY_SEED, &[bump]];

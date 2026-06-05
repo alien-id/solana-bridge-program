@@ -4,7 +4,7 @@ use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
 use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::state::BridgeConfig;
+use crate::state::{BridgeConfig, RateLimit};
 
 #[derive(AnchorSerialize, AnchorDeserialize)]
 pub struct InitializeParams {
@@ -12,10 +12,12 @@ pub struct InitializeParams {
     pub enable_threshold: u8,
     pub bridge_authority: Pubkey,
     pub min_bridge_amount: u64,
-    pub max_amount_per_slots: u64,
-    pub slot_window: u64,
-    pub max_amount_per_seconds: u64,
-    pub time_window: i64,
+    pub mint_rate_limit: u64,
+    pub mint_rate_duration: i64,
+    pub burn_rate_limit: u64,
+    pub burn_rate_duration: i64,
+    pub per_tx_cap_mint: u64,
+    pub per_tx_cap_burn: u64,
 }
 
 #[derive(Accounts)]
@@ -64,13 +66,23 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidParam
     );
 
-    if params.max_amount_per_slots > 0 {
-        require!(params.slot_window > 0, BridgeError::InvalidRateLimitConfig);
-    }
-    if params.max_amount_per_seconds > 0 {
-        require!(params.time_window > 0, BridgeError::InvalidRateLimitConfig);
-    }
-    require!(params.time_window >= 0, BridgeError::InvalidParam);
+    require!(params.per_tx_cap_mint > 0, BridgeError::InvalidParam);
+    require!(params.per_tx_cap_burn > 0, BridgeError::InvalidParam);
+
+    let mint_rate = RateLimit {
+        limit: params.mint_rate_limit,
+        duration: params.mint_rate_duration,
+        remaining: params.mint_rate_limit,
+        last_ts: 0,
+    };
+    let burn_rate = RateLimit {
+        limit: params.burn_rate_limit,
+        duration: params.burn_rate_duration,
+        remaining: params.burn_rate_limit,
+        last_ts: 0,
+    };
+    mint_rate.validate_config()?;
+    burn_rate.validate_config()?;
 
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
@@ -99,14 +111,10 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.enable_burn_votes = [false; NUM_ADMINS];
     config.config_votes = [false; NUM_ADMINS];
     config.pending_config_hash = [0u8; 32];
-    config.max_amount_per_slots = params.max_amount_per_slots;
-    config.slot_window = params.slot_window;
-    config.max_amount_per_seconds = params.max_amount_per_seconds;
-    config.time_window = params.time_window;
-    config.slot_window_start = 0;
-    config.slot_window_minted = 0;
-    config.time_window_start = 0;
-    config.time_window_minted = 0;
+    config.mint_rate = mint_rate;
+    config.burn_rate = burn_rate;
+    config.per_tx_cap_mint = params.per_tx_cap_mint;
+    config.per_tx_cap_burn = params.per_tx_cap_burn;
     config.total_burned = 0;
     config.next_order_id = 0;
     config.min_bridge_amount = params.min_bridge_amount;
