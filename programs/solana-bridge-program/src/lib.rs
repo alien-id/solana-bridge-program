@@ -45,4 +45,8 @@ pub mod solana_bridge_program {
     pub fn migrate_v1(ctx: Context<MigrateV1>) -> Result<()> {
         migrate_v1::handler(ctx)
     }
+
+    pub fn migrate_v2(ctx: Context<MigrateV2>) -> Result<()> {
+        migrate_v2::handler(ctx)
+    }
 }

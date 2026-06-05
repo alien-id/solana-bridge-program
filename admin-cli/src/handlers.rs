@@ -65,40 +65,32 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         config.total_burned as f64 / 1e9
     );
 
-    println!("\n--- Rate Limiter (Slot-based) ---");
-    if config.max_amount_per_slots > 0 {
-        println!(
-            "Max Amount Per Slots:  {} ({:.6} WALN)",
-            config.max_amount_per_slots,
-            config.max_amount_per_slots as f64 / 1e9,
-        );
-    } else {
-        println!("Max Amount Per Slots:  disabled (0)");
-    }
-    println!("Slot Window:           {} slots", config.slot_window);
-    println!("Slot Window Start:     {}", config.slot_window_start);
+    println!("\n--- Per-Tx Caps ---");
     println!(
-        "Slot Window Minted:    {} ({:.6} WALN)",
-        config.slot_window_minted,
-        config.slot_window_minted as f64 / 1e9,
+        "Per-Tx Cap Mint:       {} ({:.6} WALN){}",
+        config.per_tx_cap_mint,
+        config.per_tx_cap_mint as f64 / 1e9,
+        if config.per_tx_cap_mint == 0 { "  [BLOCKED]" } else { "" },
+    );
+    println!(
+        "Per-Tx Cap Burn:       {} ({:.6} WALN){}",
+        config.per_tx_cap_burn,
+        config.per_tx_cap_burn as f64 / 1e9,
+        if config.per_tx_cap_burn == 0 { "  [BLOCKED]" } else { "" },
     );
 
-    println!("\n--- Rate Limiter (Time-based) ---");
-    if config.max_amount_per_seconds > 0 {
-        println!(
-            "Max Amount Per Secs:   {} ({:.6} WALN)",
-            config.max_amount_per_seconds,
-            config.max_amount_per_seconds as f64 / 1e9,
-        );
-    } else {
-        println!("Max Amount Per Secs:   disabled (0)");
-    }
-    println!("Time Window:           {} seconds", config.time_window);
-    println!("Time Window Start:     {} unix", config.time_window_start);
+    println!("\n--- Rate Limiter (token bucket) ---");
     println!(
-        "Time Window Minted:    {} ({:.6} WALN)",
-        config.time_window_minted,
-        config.time_window_minted as f64 / 1e9,
+        "Mint: limit {} ({:.6} WALN) / {}s, remaining {} ({:.6} WALN), last_ts {}{}",
+        config.mint_rate.limit, config.mint_rate.limit as f64 / 1e9, config.mint_rate.duration,
+        config.mint_rate.remaining, config.mint_rate.remaining as f64 / 1e9, config.mint_rate.last_ts,
+        if config.mint_rate.limit == 0 { "  [disabled]" } else { "" },
+    );
+    println!(
+        "Burn: limit {} ({:.6} WALN) / {}s, remaining {} ({:.6} WALN), last_ts {}{}",
+        config.burn_rate.limit, config.burn_rate.limit as f64 / 1e9, config.burn_rate.duration,
+        config.burn_rate.remaining, config.burn_rate.remaining as f64 / 1e9, config.burn_rate.last_ts,
+        if config.burn_rate.limit == 0 { "  [disabled]" } else { "" },
     );
 
     println!("\n--- Pending Config Vote ---");
@@ -119,10 +111,12 @@ pub fn handle_initialize(
     enable_threshold: u8,
     bridge_authority: Pubkey,
     min_bridge_amount: u64,
-    max_amount_per_slots: u64,
-    slot_window: u64,
-    max_amount_per_seconds: u64,
-    time_window: i64,
+    mint_rate_limit: u64,
+    mint_rate_duration: i64,
+    burn_rate_limit: u64,
+    burn_rate_duration: i64,
+    per_tx_cap_mint: u64,
+    per_tx_cap_burn: u64,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -157,10 +151,12 @@ pub fn handle_initialize(
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
-                max_amount_per_slots,
-                slot_window,
-                max_amount_per_seconds,
-                time_window,
+                mint_rate_limit,
+                mint_rate_duration,
+                burn_rate_limit,
+                burn_rate_duration,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
             },
         })
         .send()?;
@@ -221,10 +217,12 @@ pub fn handle_vote_update_config(
     bridge_authority: Option<Pubkey>,
     replace_admin_index: Option<u8>,
     replace_admin_pubkey: Option<Pubkey>,
-    max_amount_per_slots: Option<u64>,
-    slot_window: Option<u64>,
-    max_amount_per_seconds: Option<u64>,
-    time_window: Option<i64>,
+    mint_rate_limit: Option<u64>,
+    mint_rate_duration: Option<i64>,
+    burn_rate_limit: Option<u64>,
+    burn_rate_duration: Option<i64>,
+    per_tx_cap_mint: Option<u64>,
+    per_tx_cap_burn: Option<u64>,
     min_bridge_amount: Option<u64>,
     supply_check_enabled: Option<bool>,
 ) -> Result<()> {
@@ -241,17 +239,23 @@ pub fn handle_vote_update_config(
     if let (Some(idx), Some(pk)) = (replace_admin_index, replace_admin_pubkey) {
         println!("  replace_admin:        index={}, pubkey={}", idx, pk);
     }
-    if let Some(v) = max_amount_per_slots {
-        println!("  max_amount_per_slots: {} ({:.6} WALN)", v, v as f64 / 1e9);
+    if let Some(v) = mint_rate_limit {
+        println!("  mint_rate_limit:      {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
-    if let Some(v) = slot_window {
-        println!("  slot_window:          {} slots", v);
+    if let Some(v) = mint_rate_duration {
+        println!("  mint_rate_duration:   {} seconds", v);
     }
-    if let Some(v) = max_amount_per_seconds {
-        println!("  max_amount_per_seconds: {} ({:.6} WALN)", v, v as f64 / 1e9);
+    if let Some(v) = burn_rate_limit {
+        println!("  burn_rate_limit:      {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
-    if let Some(v) = time_window {
-        println!("  time_window:          {} seconds", v);
+    if let Some(v) = burn_rate_duration {
+        println!("  burn_rate_duration:   {} seconds", v);
+    }
+    if let Some(v) = per_tx_cap_mint {
+        println!("  per_tx_cap_mint:      {} ({:.6} WALN)", v, v as f64 / 1e9);
+    }
+    if let Some(v) = per_tx_cap_burn {
+        println!("  per_tx_cap_burn:      {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
     if let Some(v) = min_bridge_amount {
         println!("  min_bridge_amount:    {} ({:.6} WALN)", v, v as f64 / 1e9);
@@ -270,10 +274,12 @@ pub fn handle_vote_update_config(
         enable_threshold,
         bridge_authority,
         replace_admin,
-        max_amount_per_slots,
-        slot_window,
-        max_amount_per_seconds,
-        time_window,
+        mint_rate_limit,
+        mint_rate_duration,
+        burn_rate_limit,
+        burn_rate_duration,
+        per_tx_cap_mint,
+        per_tx_cap_burn,
         min_bridge_amount,
         supply_check_enabled,
     };
@@ -376,10 +382,12 @@ pub fn handle_replace_bridge_authority(
         enable_threshold: None,
         bridge_authority: Some(bridge_authority),
         replace_admin: None,
-        max_amount_per_slots: None,
-        slot_window: None,
-        max_amount_per_seconds: None,
-        time_window: None,
+        mint_rate_limit: None,
+        mint_rate_duration: None,
+        burn_rate_limit: None,
+        burn_rate_duration: None,
+        per_tx_cap_mint: None,
+        per_tx_cap_burn: None,
         min_bridge_amount: None,
         supply_check_enabled: None,
     };
@@ -411,6 +419,26 @@ pub fn handle_migrate_v1(program: &Program<Arc<Keypair>>) -> Result<()> {
             system_program: system_program::ID,
         })
         .args(solana_bridge_program::instruction::MigrateV1 {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_migrate_v2(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Running v2 migration (token-bucket layout; fail-closed until caps set)...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::MigrateV2 {
+            deployer: program.payer(),
+            bridge_config,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::MigrateV2 {})
         .send()?;
 
     println!("Transaction successful: {}", tx);

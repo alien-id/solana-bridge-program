@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
     handle_bridge, handle_disable, handle_info, handle_order_info,
-    handle_initialize, handle_migrate_v1, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_initialize, handle_migrate_v1, handle_migrate_v2, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
@@ -55,13 +55,17 @@ enum Commands {
         #[arg(long)]
         min_bridge_amount: u64,
         #[arg(long, default_value = "0")]
-        max_amount_per_slots: u64,
+        mint_rate_limit: u64,
         #[arg(long, default_value = "0")]
-        slot_window: u64,
+        mint_rate_duration: i64,
         #[arg(long, default_value = "0")]
-        max_amount_per_seconds: u64,
+        burn_rate_limit: u64,
         #[arg(long, default_value = "0")]
-        time_window: i64,
+        burn_rate_duration: i64,
+        #[arg(long)]
+        per_tx_cap_mint: u64,
+        #[arg(long)]
+        per_tx_cap_burn: u64,
     },
     Disable {
         #[arg(long, value_parser = parse_pause_target)]
@@ -81,13 +85,17 @@ enum Commands {
         #[arg(long)]
         replace_admin_pubkey: Option<String>,
         #[arg(long)]
-        max_amount_per_slots: Option<u64>,
+        mint_rate_limit: Option<u64>,
         #[arg(long)]
-        slot_window: Option<u64>,
+        mint_rate_duration: Option<i64>,
         #[arg(long)]
-        max_amount_per_seconds: Option<u64>,
+        burn_rate_limit: Option<u64>,
         #[arg(long)]
-        time_window: Option<i64>,
+        burn_rate_duration: Option<i64>,
+        #[arg(long)]
+        per_tx_cap_mint: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_burn: Option<u64>,
         #[arg(long)]
         min_bridge_amount: Option<u64>,
         #[arg(long)]
@@ -103,6 +111,7 @@ enum Commands {
     },
     RevokeConfigVote,
     MigrateV1,
+    MigrateV2,
     ReplaceBridgeAuthority {
         #[arg(long)]
         bridge_authority: String,
@@ -193,10 +202,12 @@ fn main() -> Result<()> {
             enable_threshold,
             bridge_authority,
             min_bridge_amount,
-            max_amount_per_slots,
-            slot_window,
-            max_amount_per_seconds,
-            time_window,
+            mint_rate_limit,
+            mint_rate_duration,
+            burn_rate_limit,
+            burn_rate_duration,
+            per_tx_cap_mint,
+            per_tx_cap_burn,
         } => {
             let waln_mint = waln_mint
                 .parse::<Pubkey>()
@@ -220,10 +231,12 @@ fn main() -> Result<()> {
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
-                max_amount_per_slots,
-                slot_window,
-                max_amount_per_seconds,
-                time_window,
+                mint_rate_limit,
+                mint_rate_duration,
+                burn_rate_limit,
+                burn_rate_duration,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
             )?
         }
         Commands::Disable { target } => handle_disable(&program, target)?,
@@ -233,10 +246,12 @@ fn main() -> Result<()> {
             bridge_authority,
             replace_admin_index,
             replace_admin_pubkey,
-            max_amount_per_slots,
-            slot_window,
-            max_amount_per_seconds,
-            time_window,
+            mint_rate_limit,
+            mint_rate_duration,
+            burn_rate_limit,
+            burn_rate_duration,
+            per_tx_cap_mint,
+            per_tx_cap_burn,
             min_bridge_amount,
             supply_check_enabled,
         } => {
@@ -253,10 +268,12 @@ fn main() -> Result<()> {
                 bridge_authority,
                 replace_admin_index,
                 replace_admin_pubkey,
-                max_amount_per_slots,
-                slot_window,
-                max_amount_per_seconds,
-                time_window,
+                mint_rate_limit,
+                mint_rate_duration,
+                burn_rate_limit,
+                burn_rate_duration,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
                 min_bridge_amount,
                 supply_check_enabled,
             )?
@@ -278,6 +295,7 @@ fn main() -> Result<()> {
         }
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
         Commands::MigrateV1 => handle_migrate_v1(&program)?,
+        Commands::MigrateV2 => handle_migrate_v2(&program)?,
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
