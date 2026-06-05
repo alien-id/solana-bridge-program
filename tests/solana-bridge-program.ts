@@ -70,6 +70,7 @@ const SAS_SCHEMA_LAYOUT = new Uint8Array([12]);
 const SAS_SCHEMA_FIELD_NAMES = ["session_address"];
 
 const MIN_BRIDGE_AMOUNT = new BN(1_000);
+const PER_TX_CAP = new BN("100000000000000000");
 const CONFIRMED_TX_OPTS: anchor.web3.ConfirmOptions = {
   commitment: "confirmed",
   preflightCommitment: "confirmed",
@@ -528,10 +529,12 @@ describe("solana-bridge-program", () => {
           enableThreshold: ENABLE_THRESHOLD,
           bridgeAuthority: bridgeAuthority.publicKey,
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
-          maxAmountPerSlots: new BN(0),
-          slotWindow: new BN(0),
-          maxAmountPerSeconds: new BN(0),
-          timeWindow: new BN(0),
+          mintRateLimit: new BN(0),
+          mintRateDuration: new BN(0),
+          burnRateLimit: new BN(0),
+          burnRateDuration: new BN(0),
+          perTxCapMint: PER_TX_CAP,
+          perTxCapBurn: PER_TX_CAP,
         })
         .accountsPartial({
           deployer: deployer.publicKey,
@@ -550,19 +553,21 @@ describe("solana-bridge-program", () => {
       assert.isTrue(config.walnMint.equals(walnMint));
       assert.isTrue(config.totalMintedWaln.eqn(0));
       assert.equal(
-        config.maxAmountPerSlots.toString(),
+        config.mintRate.limit.toString(),
         "0",
-        "slot rate limit disabled by default"
+        "mint rate limit disabled by default"
       );
-      assert.equal(config.slotWindow.toString(), "0");
+      assert.equal(config.mintRate.duration.toString(), "0");
+      assert.equal(config.mintRate.remaining.toString(), "0");
       assert.equal(
-        config.maxAmountPerSeconds.toString(),
+        config.burnRate.limit.toString(),
         "0",
-        "time rate limit disabled by default"
+        "burn rate limit disabled by default"
       );
-      assert.equal(config.timeWindow.toString(), "0");
-      assert.equal(config.slotWindowMinted.toString(), "0");
-      assert.equal(config.timeWindowMinted.toString(), "0");
+      assert.equal(config.burnRate.duration.toString(), "0");
+      assert.equal(config.burnRate.remaining.toString(), "0");
+      assert.equal(config.perTxCapMint.toString(), PER_TX_CAP.toString());
+      assert.equal(config.perTxCapBurn.toString(), PER_TX_CAP.toString());
       assert.isTrue(
         config.minBridgeAmount.eq(MIN_BRIDGE_AMOUNT),
         "min_bridge_amount initialized correctly"
@@ -602,10 +607,12 @@ describe("solana-bridge-program", () => {
             enableThreshold: ENABLE_THRESHOLD,
             bridgeAuthority: bridgeAuthority.publicKey,
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
-            maxAmountPerSlots: new BN(0),
-            slotWindow: new BN(0),
-            maxAmountPerSeconds: new BN(0),
-            timeWindow: new BN(0),
+            mintRateLimit: new BN(0),
+            mintRateDuration: new BN(0),
+            burnRateLimit: new BN(0),
+            burnRateDuration: new BN(0),
+            perTxCapMint: PER_TX_CAP,
+            perTxCapBurn: PER_TX_CAP,
           })
           .accountsPartial({
             deployer: deployer.publicKey,
@@ -1032,10 +1039,12 @@ describe("solana-bridge-program", () => {
     const baseParams = {
       enableThreshold: null,
       bridgeAuthority: null,
-      maxAmountPerSlots: null,
-      slotWindow: null,
-      maxAmountPerSeconds: null,
-      timeWindow: null,
+      mintRateLimit: null,
+      mintRateDuration: null,
+      burnRateLimit: null,
+      burnRateDuration: null,
+      perTxCapMint: null,
+      perTxCapBurn: null,
       minBridgeAmount: null,
       replaceAdmin: null,
       supplyCheckEnabled: null,
@@ -1197,8 +1206,12 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("InvalidRateLimitConfig — max_amount_per_slots > 0 with slot_window = 0", async () => {
-      const params = { ...baseParams, maxAmountPerSlots: new BN(1_000_000) };
+    it("InvalidRateLimitConfig — mint_rate_limit > 0 with duration = 0", async () => {
+      const params = {
+        ...baseParams,
+        mintRateLimit: new BN(1_000_000),
+        mintRateDuration: new BN(0),
+      };
 
       await voteConfig(admin1, params);
 
@@ -1228,10 +1241,12 @@ describe("solana-bridge-program", () => {
     const baseParams = {
       enableThreshold: null,
       bridgeAuthority: null,
-      maxAmountPerSlots: null,
-      slotWindow: null,
-      maxAmountPerSeconds: null,
-      timeWindow: null,
+      mintRateLimit: null,
+      mintRateDuration: null,
+      burnRateLimit: null,
+      burnRateDuration: null,
+      perTxCapMint: null,
+      perTxCapBurn: null,
       minBridgeAmount: null,
       replaceAdmin: null,
       supplyCheckEnabled: null,
@@ -1413,10 +1428,12 @@ describe("solana-bridge-program", () => {
     const baseParams = {
       enableThreshold: null,
       bridgeAuthority: null,
-      maxAmountPerSlots: null,
-      slotWindow: null,
-      maxAmountPerSeconds: null,
-      timeWindow: null,
+      mintRateLimit: null,
+      mintRateDuration: null,
+      burnRateLimit: null,
+      burnRateDuration: null,
+      perTxCapMint: null,
+      perTxCapBurn: null,
       minBridgeAmount: null,
       replaceAdmin: null,
       supplyCheckEnabled: null,
@@ -1436,58 +1453,96 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("sets time-based rate limit via config vote", async () => {
-      const MAX_PER_SECOND = new BN(5_000_000);
-      const TIME_WINDOW = new BN(60);
+    it("enforces the per-tx mint cap and rejects amounts above it", async () => {
+      const cap = new BN(1_000_000);
+      await voteConfig(admin1, { ...baseParams, perTxCapMint: cap });
+      await voteConfig(admin2, { ...baseParams, perTxCapMint: cap });
 
-      await voteConfig(admin1, {
-        ...baseParams,
-        maxAmountPerSeconds: MAX_PER_SECOND,
-        timeWindow: TIME_WINDOW,
-      });
-      await voteConfig(admin2, {
-        ...baseParams,
-        maxAmountPerSeconds: MAX_PER_SECOND,
-        timeWindow: TIME_WINDOW,
-      });
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.perTxCapMint.toString(), cap.toString());
 
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.maxAmountPerSeconds.toString(),
-        MAX_PER_SECOND.toString(),
-        "time rate limit set"
-      );
-      assert.equal(config.timeWindow.toString(), TIME_WINDOW.toString());
-    });
-
-    it("mint within time-based rate limit succeeds and tracks timeWindowMinted", async () => {
-      const withinLimit = new BN(1_000_000);
       await mintViaRedeemVoucher(
         rateLimitRecipient,
         rateLimitRecipient.publicKey,
         rateLimitAta,
-        withinLimit
+        cap
       );
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(
-        config.timeWindowMinted.gtn(0),
-        "timeWindowMinted incremented after mint"
-      );
-      assert.equal(config.timeWindowMinted.toString(), withinLimit.toString());
-    });
-
-    it("mint exceeding time-based rate limit fails with RateLimitExceeded", async () => {
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const remaining = config.maxAmountPerSeconds.sub(config.timeWindowMinted);
-      const overLimit = remaining.addn(1);
 
       try {
         await mintViaRedeemVoucher(
           rateLimitRecipient,
           rateLimitRecipient.publicKey,
           rateLimitAta,
-          overLimit
+          cap.addn(1)
+        );
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.message || JSON.stringify(e)).to.include("PerTxCapExceeded");
+      }
+
+      await voteConfig(admin1, { ...baseParams, perTxCapMint: PER_TX_CAP });
+      await voteConfig(admin2, { ...baseParams, perTxCapMint: PER_TX_CAP });
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.perTxCapMint.toString(), PER_TX_CAP.toString());
+    });
+
+    it("rejects a governance vote that sets the per-tx mint cap to 0", async () => {
+      const params = { ...baseParams, perTxCapMint: new BN(0) };
+      await voteConfig(admin1, params);
+
+      try {
+        await voteConfig(admin2, params);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidParam");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+
+    it("token bucket: burst up to the limit succeeds, the next mint is rejected", async () => {
+      const LIMIT = new BN(3_000_000);
+      const DURATION = new BN(10);
+
+      await voteConfig(admin1, {
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRateDuration: DURATION,
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRateDuration: DURATION,
+      });
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.mintRate.limit.toString(), LIMIT.toString());
+      assert.equal(config.mintRate.remaining.toString(), LIMIT.toString());
+
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        LIMIT
+      );
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.mintRate.remaining.toString(),
+        "0",
+        "bucket drained to zero after a full-limit mint"
+      );
+
+      try {
+        await mintViaRedeemVoucher(
+          rateLimitRecipient,
+          rateLimitRecipient.publicKey,
+          rateLimitAta,
+          LIMIT
         );
         assert.fail("should have thrown");
       } catch (e: any) {
@@ -1495,118 +1550,66 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("sets slot-based rate limit via config vote", async () => {
-      const MAX_PER_SLOTS = new BN(10_000_000);
-      const SLOT_WINDOW = new BN(100);
-
-      await voteConfig(admin1, {
-        ...baseParams,
-        maxAmountPerSlots: MAX_PER_SLOTS,
-        slotWindow: SLOT_WINDOW,
-      });
-      await voteConfig(admin2, {
-        ...baseParams,
-        maxAmountPerSlots: MAX_PER_SLOTS,
-        slotWindow: SLOT_WINDOW,
-      });
-
+    it("token bucket: refills after the duration elapses", async () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.maxAmountPerSlots.toString(),
-        MAX_PER_SLOTS.toString(),
-        "slot rate limit set"
-      );
-      assert.equal(config.slotWindow.toString(), SLOT_WINDOW.toString());
-    });
+      const durationSecs = config.mintRate.duration.toNumber();
 
-    it("mint within slot-based rate limit succeeds and tracks slotWindowMinted", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(
-        bridgeConfigPda
-      );
-      const withinSlotLimit = new BN(500_000);
-      assert.isTrue(
-        configBefore.slotWindowMinted
-          .add(withinSlotLimit)
-          .lte(configBefore.maxAmountPerSlots),
-        "amount must be within slot limit"
+      await new Promise((resolve) =>
+        setTimeout(resolve, (durationSecs + 2) * 1000)
       );
 
       await mintViaRedeemVoucher(
         rateLimitRecipient,
         rateLimitRecipient.publicKey,
         rateLimitAta,
-        withinSlotLimit
-      );
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isTrue(
-        config.slotWindowMinted.gtn(0),
-        "slotWindowMinted incremented"
+        config.mintRate.limit
       );
     });
 
-    it("disables time-based rate limit by setting maxAmountPerSeconds to 0", async () => {
+    it("disables the rate limit by setting the limit to 0 and mints freely", async () => {
       await voteConfig(admin1, {
         ...baseParams,
-        maxAmountPerSeconds: new BN(0),
-        timeWindow: new BN(0),
+        mintRateLimit: new BN(0),
+        mintRateDuration: new BN(0),
       });
       await voteConfig(admin2, {
         ...baseParams,
-        maxAmountPerSeconds: new BN(0),
-        timeWindow: new BN(0),
+        mintRateLimit: new BN(0),
+        mintRateDuration: new BN(0),
       });
 
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.maxAmountPerSeconds.toString(),
-        "0",
-        "time rate limit disabled"
-      );
-      assert.equal(config.timeWindow.toString(), "0");
-    });
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.mintRate.limit.toString(), "0");
 
-    it("disables slot-based rate limit by setting maxAmountPerSlots to 0", async () => {
-      await voteConfig(admin1, {
-        ...baseParams,
-        maxAmountPerSlots: new BN(0),
-        slotWindow: new BN(0),
-      });
-      await voteConfig(admin2, {
-        ...baseParams,
-        maxAmountPerSlots: new BN(0),
-        slotWindow: new BN(0),
-      });
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.maxAmountPerSlots.toString(),
-        "0",
-        "slot rate limit disabled"
-      );
-      assert.equal(config.slotWindow.toString(), "0");
-    });
-
-    it("minting succeeds freely after both rate limits are disabled", async () => {
-      const amount = new BN(2_000_000);
       await mintViaRedeemVoucher(
         rateLimitRecipient,
         rateLimitRecipient.publicKey,
         rateLimitAta,
-        amount
+        new BN(5_000_000)
       );
 
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.equal(
-        config.timeWindowMinted.toString(),
+        config.mintRate.remaining.toString(),
         "0",
-        "timeWindowMinted not tracked when limit disabled"
+        "remaining stays untouched while the limit is disabled"
       );
-      assert.equal(
-        config.slotWindowMinted.toString(),
-        "0",
-        "slotWindowMinted not tracked when limit disabled"
-      );
+    });
+
+    it("migrate_v2 on an already-current account fails with AlreadyMigrated", async () => {
+      try {
+        await program.methods
+          .migrateV2()
+          .accountsPartial({
+            deployer: deployer.publicKey,
+            bridgeConfig: bridgeConfigPda,
+          })
+          .signers([deployer])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("AlreadyMigrated");
+      }
     });
   });
 
