@@ -2138,4 +2138,184 @@ describe("solana-bridge-program", () => {
       assert.equal(order2.id.toString(), idBefore.addn(1).toString());
     });
   });
+
+  describe("burn limits", () => {
+    let burnUser: Keypair;
+    let burnUserAta: PublicKey;
+    let alienAddr: number[];
+
+    const MINT_TO_BURN_USER = new BN(50_000_000);
+
+    const baseParams = {
+      enableThreshold: null,
+      bridgeAuthority: null,
+      mintRateLimit: null,
+      mintRateDuration: null,
+      burnRateLimit: null,
+      burnRateDuration: null,
+      perTxCapMint: null,
+      perTxCapBurn: null,
+      minBridgeAmount: null,
+      replaceAdmin: null,
+      supplyCheckEnabled: null,
+    };
+
+    function burn(amount: BN): Promise<string> {
+      return program.methods
+        .bridge(amount, alienAddr)
+        .accountsPartial({
+          user: burnUser.publicKey,
+          walnMint,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+        })
+        .signers([burnUser])
+        .rpc();
+    }
+
+    before(async () => {
+      burnUser = Keypair.generate();
+      await airdrop(connection, burnUser.publicKey, 10);
+      burnUserAta = await createAssociatedTokenAccount(
+        connection,
+        burnUser,
+        walnMint,
+        burnUser.publicKey,
+        undefined,
+        TOKEN_2022_PROGRAM_ID
+      );
+      await mintViaRedeemVoucher(
+        burnUser,
+        burnUser.publicKey,
+        burnUserAta,
+        MINT_TO_BURN_USER
+      );
+      alienAddr = Array.from(Buffer.alloc(16).fill(0xcd));
+    });
+
+    it("enforces the per-tx burn cap and rejects amounts above it", async () => {
+      const cap = new BN(1_000_000);
+      await voteConfig(admin1, { ...baseParams, perTxCapBurn: cap });
+      await voteConfig(admin2, { ...baseParams, perTxCapBurn: cap });
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.perTxCapBurn.toString(), cap.toString());
+
+      await burn(cap);
+
+      try {
+        await burn(cap.addn(1));
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.message || JSON.stringify(e)).to.include("PerTxCapExceeded");
+      }
+
+      await voteConfig(admin1, { ...baseParams, perTxCapBurn: PER_TX_CAP });
+      await voteConfig(admin2, { ...baseParams, perTxCapBurn: PER_TX_CAP });
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.perTxCapBurn.toString(), PER_TX_CAP.toString());
+    });
+
+    it("rejects a governance vote that sets the per-tx burn cap to 0", async () => {
+      const params = { ...baseParams, perTxCapBurn: new BN(0) };
+      await voteConfig(admin1, params);
+
+      try {
+        await voteConfig(admin2, params);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidParam");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+
+    it("rejects a burn rate limit with duration = 0 (InvalidRateLimitConfig)", async () => {
+      const params = {
+        ...baseParams,
+        burnRateLimit: new BN(1_000_000),
+        burnRateDuration: new BN(0),
+      };
+      await voteConfig(admin1, params);
+
+      try {
+        await voteConfig(admin2, params);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+
+    it("token bucket: burn burst up to the limit succeeds, the next burn is rejected", async () => {
+      const LIMIT = new BN(3_000_000);
+      const DURATION = new BN(10);
+
+      await voteConfig(admin1, {
+        ...baseParams,
+        burnRateLimit: LIMIT,
+        burnRateDuration: DURATION,
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        burnRateLimit: LIMIT,
+        burnRateDuration: DURATION,
+      });
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.burnRate.limit.toString(), LIMIT.toString());
+      assert.equal(config.burnRate.remaining.toString(), LIMIT.toString());
+
+      await burn(LIMIT);
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.burnRate.remaining.toString(),
+        "0",
+        "burn bucket drained to zero after a full-limit burn"
+      );
+
+      try {
+        await burn(LIMIT);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.message || JSON.stringify(e)).to.include("RateLimitExceeded");
+      }
+    });
+
+    it("token bucket: burn bucket refills after the duration elapses", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const durationSecs = config.burnRate.duration.toNumber();
+
+      await new Promise((resolve) =>
+        setTimeout(resolve, (durationSecs + 2) * 1000)
+      );
+
+      await burn(config.burnRate.limit);
+    });
+
+    it("disables the burn rate limit by setting the limit to 0", async () => {
+      await voteConfig(admin1, {
+        ...baseParams,
+        burnRateLimit: new BN(0),
+        burnRateDuration: new BN(0),
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        burnRateLimit: new BN(0),
+        burnRateDuration: new BN(0),
+      });
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.burnRate.limit.toString(), "0");
+    });
+  });
 });
