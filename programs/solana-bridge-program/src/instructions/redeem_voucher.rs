@@ -165,8 +165,7 @@ pub fn handler(
         &voucher_id,
     )?;
 
-    let clock = Clock::get()?;
-    let now = clock.unix_timestamp;
+    let now_slot = Clock::get()?.slot;
 
     if config.supply_check_enabled {
         let on_chain_supply = ctx.accounts.waln_mint.supply;
@@ -186,7 +185,7 @@ pub fn handler(
         BridgeError::PerTxCapExceeded
     );
 
-    config.mint_rate.consume(now, amount)?;
+    config.mint_rate.consume(now_slot, amount)?;
 
     let new_total = config
         .total_minted_waln

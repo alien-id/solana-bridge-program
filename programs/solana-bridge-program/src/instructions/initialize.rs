@@ -13,9 +13,9 @@ pub struct InitializeParams {
     pub bridge_authority: Pubkey,
     pub min_bridge_amount: u64,
     pub mint_rate_limit: u64,
-    pub mint_rate_duration: i64,
+    pub mint_rate_period_slots: u64,
     pub burn_rate_limit: u64,
-    pub burn_rate_duration: i64,
+    pub burn_rate_period_slots: u64,
     pub per_tx_cap_mint: u64,
     pub per_tx_cap_burn: u64,
 }
@@ -71,15 +71,15 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
 
     let mint_rate = RateLimit {
         limit: params.mint_rate_limit,
-        duration: params.mint_rate_duration,
+        period_slots: params.mint_rate_period_slots,
         remaining: params.mint_rate_limit,
-        last_ts: 0,
+        last_slot: 0,
     };
     let burn_rate = RateLimit {
         limit: params.burn_rate_limit,
-        duration: params.burn_rate_duration,
+        period_slots: params.burn_rate_period_slots,
         remaining: params.burn_rate_limit,
-        last_ts: 0,
+        last_slot: 0,
     };
     mint_rate.validate_config()?;
     burn_rate.validate_config()?;

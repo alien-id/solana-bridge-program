@@ -81,15 +81,15 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
 
     println!("\n--- Rate Limiter (token bucket) ---");
     println!(
-        "Mint: limit {} ({:.6} WALN) / {}s, remaining {} ({:.6} WALN), last_ts {}{}",
-        config.mint_rate.limit, config.mint_rate.limit as f64 / 1e9, config.mint_rate.duration,
-        config.mint_rate.remaining, config.mint_rate.remaining as f64 / 1e9, config.mint_rate.last_ts,
+        "Mint: limit {} ({:.6} WALN) / {} slots, remaining {} ({:.6} WALN), last_slot {}{}",
+        config.mint_rate.limit, config.mint_rate.limit as f64 / 1e9, config.mint_rate.period_slots,
+        config.mint_rate.remaining, config.mint_rate.remaining as f64 / 1e9, config.mint_rate.last_slot,
         if config.mint_rate.limit == 0 { "  [disabled]" } else { "" },
     );
     println!(
-        "Burn: limit {} ({:.6} WALN) / {}s, remaining {} ({:.6} WALN), last_ts {}{}",
-        config.burn_rate.limit, config.burn_rate.limit as f64 / 1e9, config.burn_rate.duration,
-        config.burn_rate.remaining, config.burn_rate.remaining as f64 / 1e9, config.burn_rate.last_ts,
+        "Burn: limit {} ({:.6} WALN) / {} slots, remaining {} ({:.6} WALN), last_slot {}{}",
+        config.burn_rate.limit, config.burn_rate.limit as f64 / 1e9, config.burn_rate.period_slots,
+        config.burn_rate.remaining, config.burn_rate.remaining as f64 / 1e9, config.burn_rate.last_slot,
         if config.burn_rate.limit == 0 { "  [disabled]" } else { "" },
     );
 
@@ -112,9 +112,9 @@ pub fn handle_initialize(
     bridge_authority: Pubkey,
     min_bridge_amount: u64,
     mint_rate_limit: u64,
-    mint_rate_duration: i64,
+    mint_rate_period_slots: u64,
     burn_rate_limit: u64,
-    burn_rate_duration: i64,
+    burn_rate_period_slots: u64,
     per_tx_cap_mint: u64,
     per_tx_cap_burn: u64,
 ) -> Result<()> {
@@ -152,9 +152,9 @@ pub fn handle_initialize(
                 bridge_authority,
                 min_bridge_amount,
                 mint_rate_limit,
-                mint_rate_duration,
+                mint_rate_period_slots,
                 burn_rate_limit,
-                burn_rate_duration,
+                burn_rate_period_slots,
                 per_tx_cap_mint,
                 per_tx_cap_burn,
             },
@@ -218,9 +218,9 @@ pub fn handle_vote_update_config(
     replace_admin_index: Option<u8>,
     replace_admin_pubkey: Option<Pubkey>,
     mint_rate_limit: Option<u64>,
-    mint_rate_duration: Option<i64>,
+    mint_rate_period_slots: Option<u64>,
     burn_rate_limit: Option<u64>,
-    burn_rate_duration: Option<i64>,
+    burn_rate_period_slots: Option<u64>,
     per_tx_cap_mint: Option<u64>,
     per_tx_cap_burn: Option<u64>,
     min_bridge_amount: Option<u64>,
@@ -242,14 +242,14 @@ pub fn handle_vote_update_config(
     if let Some(v) = mint_rate_limit {
         println!("  mint_rate_limit:      {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
-    if let Some(v) = mint_rate_duration {
-        println!("  mint_rate_duration:   {} seconds", v);
+    if let Some(v) = mint_rate_period_slots {
+        println!("  mint_rate_period_slots: {} slots", v);
     }
     if let Some(v) = burn_rate_limit {
         println!("  burn_rate_limit:      {} ({:.6} WALN)", v, v as f64 / 1e9);
     }
-    if let Some(v) = burn_rate_duration {
-        println!("  burn_rate_duration:   {} seconds", v);
+    if let Some(v) = burn_rate_period_slots {
+        println!("  burn_rate_period_slots: {} slots", v);
     }
     if let Some(v) = per_tx_cap_mint {
         println!("  per_tx_cap_mint:      {} ({:.6} WALN)", v, v as f64 / 1e9);
@@ -275,9 +275,9 @@ pub fn handle_vote_update_config(
         bridge_authority,
         replace_admin,
         mint_rate_limit,
-        mint_rate_duration,
+        mint_rate_period_slots,
         burn_rate_limit,
-        burn_rate_duration,
+        burn_rate_period_slots,
         per_tx_cap_mint,
         per_tx_cap_burn,
         min_bridge_amount,
@@ -383,9 +383,9 @@ pub fn handle_replace_bridge_authority(
         bridge_authority: Some(bridge_authority),
         replace_admin: None,
         mint_rate_limit: None,
-        mint_rate_duration: None,
+        mint_rate_period_slots: None,
         burn_rate_limit: None,
-        burn_rate_duration: None,
+        burn_rate_period_slots: None,
         per_tx_cap_mint: None,
         per_tx_cap_burn: None,
         min_bridge_amount: None,

@@ -70,9 +70,9 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16]) -
         BridgeError::PerTxCapExceeded
     );
 
-    let now = Clock::get()?.unix_timestamp;
+    let now_slot = Clock::get()?.slot;
 
-    config.burn_rate.consume(now, amount)?;
+    config.burn_rate.consume(now_slot, amount)?;
 
     let order_id = config.next_order_id;
     config.next_order_id = config.next_order_id.checked_add(1).ok_or(BridgeError::Overflow)?;

@@ -60,14 +60,15 @@ A dedicated Solana keypair (`bridge_authority`) registered via the admin multisi
 
 ## Rate Limiter
 
-Two independent rate limits on minting (both can be active simultaneously):
+Each direction (mint and burn) has a per-transaction cap plus a slot-based token bucket, stored on `BridgeConfig` as `per_tx_cap_mint` / `per_tx_cap_burn` and `mint_rate` / `burn_rate` (`RateLimit`). The bucket refills linearly per slot (slot count is the canonical Solana time source; `216_000` slots ≈ 24h at 400ms slots).
 
 | Parameter | Description |
 |---|---|
-| `max_amount_per_slots` | Max wALN mintable within `slot_window` slots (0 = disabled) |
-| `slot_window` | Slot-based window size |
-| `max_amount_per_seconds` | Max wALN mintable within `time_window` seconds (0 = disabled) |
-| `time_window` | Time-based window duration |
+| `per_tx_cap_mint` / `per_tx_cap_burn` | Max wALN per single mint / burn (`0` = instruction blocked) |
+| `limit` | Token-bucket capacity per window (`0` = rate limit disabled) |
+| `period_slots` | Refill window length, in slots |
+| `remaining` | Tokens currently available |
+| `last_slot` | Slot of the last refill/consume |
 
 ## Supply Integrity
 

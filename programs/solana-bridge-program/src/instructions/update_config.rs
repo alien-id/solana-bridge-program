@@ -16,9 +16,9 @@ pub struct UpdateConfigParams {
     pub enable_threshold: Option<u8>,
     pub bridge_authority: Option<Pubkey>,
     pub mint_rate_limit: Option<u64>,
-    pub mint_rate_duration: Option<i64>,
+    pub mint_rate_period_slots: Option<u64>,
     pub burn_rate_limit: Option<u64>,
-    pub burn_rate_duration: Option<i64>,
+    pub burn_rate_period_slots: Option<u64>,
     pub per_tx_cap_mint: Option<u64>,
     pub per_tx_cap_burn: Option<u64>,
     pub min_bridge_amount: Option<u64>,
@@ -105,22 +105,22 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         if let Some(v) = params.mint_rate_limit {
             config.mint_rate.limit = v;
             config.mint_rate.remaining = v;
-            config.mint_rate.last_ts = 0;
+            config.mint_rate.last_slot = 0;
         }
-        if let Some(v) = params.mint_rate_duration {
-            config.mint_rate.duration = v;
+        if let Some(v) = params.mint_rate_period_slots {
+            config.mint_rate.period_slots = v;
             config.mint_rate.remaining = config.mint_rate.limit;
-            config.mint_rate.last_ts = 0;
+            config.mint_rate.last_slot = 0;
         }
         if let Some(v) = params.burn_rate_limit {
             config.burn_rate.limit = v;
             config.burn_rate.remaining = v;
-            config.burn_rate.last_ts = 0;
+            config.burn_rate.last_slot = 0;
         }
-        if let Some(v) = params.burn_rate_duration {
-            config.burn_rate.duration = v;
+        if let Some(v) = params.burn_rate_period_slots {
+            config.burn_rate.period_slots = v;
             config.burn_rate.remaining = config.burn_rate.limit;
-            config.burn_rate.last_ts = 0;
+            config.burn_rate.last_slot = 0;
         }
         if let Some(v) = params.per_tx_cap_mint {
             require!(v > 0, BridgeError::InvalidParam);

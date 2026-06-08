@@ -85,6 +85,13 @@ async function airdrop(
   await connection.confirmTransaction(sig, "confirmed");
 }
 
+async function waitForSlots(connection: anchor.web3.Connection, n: number) {
+  const start = await connection.getSlot("confirmed");
+  while ((await connection.getSlot("confirmed")) < start + n) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+}
+
 describe("solana-bridge-program", () => {
   const provider = anchor.AnchorProvider.env();
   provider.opts.commitment = CONFIRMED_TX_OPTS.commitment;
@@ -530,9 +537,9 @@ describe("solana-bridge-program", () => {
           bridgeAuthority: bridgeAuthority.publicKey,
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
           mintRateLimit: new BN(0),
-          mintRateDuration: new BN(0),
+          mintRatePeriodSlots: new BN(0),
           burnRateLimit: new BN(0),
-          burnRateDuration: new BN(0),
+          burnRatePeriodSlots: new BN(0),
           perTxCapMint: PER_TX_CAP,
           perTxCapBurn: PER_TX_CAP,
         })
@@ -557,14 +564,14 @@ describe("solana-bridge-program", () => {
         "0",
         "mint rate limit disabled by default"
       );
-      assert.equal(config.mintRate.duration.toString(), "0");
+      assert.equal(config.mintRate.periodSlots.toString(), "0");
       assert.equal(config.mintRate.remaining.toString(), "0");
       assert.equal(
         config.burnRate.limit.toString(),
         "0",
         "burn rate limit disabled by default"
       );
-      assert.equal(config.burnRate.duration.toString(), "0");
+      assert.equal(config.burnRate.periodSlots.toString(), "0");
       assert.equal(config.burnRate.remaining.toString(), "0");
       assert.equal(config.perTxCapMint.toString(), PER_TX_CAP.toString());
       assert.equal(config.perTxCapBurn.toString(), PER_TX_CAP.toString());
@@ -608,9 +615,9 @@ describe("solana-bridge-program", () => {
             bridgeAuthority: bridgeAuthority.publicKey,
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
             mintRateLimit: new BN(0),
-            mintRateDuration: new BN(0),
+            mintRatePeriodSlots: new BN(0),
             burnRateLimit: new BN(0),
-            burnRateDuration: new BN(0),
+            burnRatePeriodSlots: new BN(0),
             perTxCapMint: PER_TX_CAP,
             perTxCapBurn: PER_TX_CAP,
           })
@@ -1040,9 +1047,9 @@ describe("solana-bridge-program", () => {
       enableThreshold: null,
       bridgeAuthority: null,
       mintRateLimit: null,
-      mintRateDuration: null,
+      mintRatePeriodSlots: null,
       burnRateLimit: null,
-      burnRateDuration: null,
+      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -1206,11 +1213,11 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("InvalidRateLimitConfig — mint_rate_limit > 0 with duration = 0", async () => {
+    it("InvalidRateLimitConfig — mint_rate_limit > 0 with period_slots = 0", async () => {
       const params = {
         ...baseParams,
         mintRateLimit: new BN(1_000_000),
-        mintRateDuration: new BN(0),
+        mintRatePeriodSlots: new BN(0),
       };
 
       await voteConfig(admin1, params);
@@ -1242,9 +1249,9 @@ describe("solana-bridge-program", () => {
       enableThreshold: null,
       bridgeAuthority: null,
       mintRateLimit: null,
-      mintRateDuration: null,
+      mintRatePeriodSlots: null,
       burnRateLimit: null,
-      burnRateDuration: null,
+      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -1429,9 +1436,9 @@ describe("solana-bridge-program", () => {
       enableThreshold: null,
       bridgeAuthority: null,
       mintRateLimit: null,
-      mintRateDuration: null,
+      mintRatePeriodSlots: null,
       burnRateLimit: null,
-      burnRateDuration: null,
+      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -1506,17 +1513,17 @@ describe("solana-bridge-program", () => {
 
     it("token bucket: burst up to the limit succeeds, the next mint is rejected", async () => {
       const LIMIT = new BN(3_000_000);
-      const DURATION = new BN(10);
+      const PERIOD = new BN(1_000_000);
 
       await voteConfig(admin1, {
         ...baseParams,
         mintRateLimit: LIMIT,
-        mintRateDuration: DURATION,
+        mintRatePeriodSlots: PERIOD,
       });
       await voteConfig(admin2, {
         ...baseParams,
         mintRateLimit: LIMIT,
-        mintRateDuration: DURATION,
+        mintRatePeriodSlots: PERIOD,
       });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -1550,19 +1557,35 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("token bucket: refills after the duration elapses", async () => {
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const durationSecs = config.mintRate.duration.toNumber();
+    it("token bucket: refills after the period elapses", async () => {
+      const LIMIT = new BN(3_000_000);
+      const PERIOD = new BN(20);
 
-      await new Promise((resolve) =>
-        setTimeout(resolve, (durationSecs + 2) * 1000)
-      );
+      await voteConfig(admin1, {
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRatePeriodSlots: PERIOD,
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRatePeriodSlots: PERIOD,
+      });
 
       await mintViaRedeemVoucher(
         rateLimitRecipient,
         rateLimitRecipient.publicKey,
         rateLimitAta,
-        config.mintRate.limit
+        LIMIT
+      );
+
+      await waitForSlots(connection, PERIOD.toNumber() + 5);
+
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        LIMIT
       );
     });
 
@@ -1570,12 +1593,12 @@ describe("solana-bridge-program", () => {
       await voteConfig(admin1, {
         ...baseParams,
         mintRateLimit: new BN(0),
-        mintRateDuration: new BN(0),
+        mintRatePeriodSlots: new BN(0),
       });
       await voteConfig(admin2, {
         ...baseParams,
         mintRateLimit: new BN(0),
-        mintRateDuration: new BN(0),
+        mintRatePeriodSlots: new BN(0),
       });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -2150,9 +2173,9 @@ describe("solana-bridge-program", () => {
       enableThreshold: null,
       bridgeAuthority: null,
       mintRateLimit: null,
-      mintRateDuration: null,
+      mintRatePeriodSlots: null,
       burnRateLimit: null,
-      burnRateDuration: null,
+      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -2233,11 +2256,11 @@ describe("solana-bridge-program", () => {
         .rpc();
     });
 
-    it("rejects a burn rate limit with duration = 0 (InvalidRateLimitConfig)", async () => {
+    it("rejects a burn rate limit with period_slots = 0 (InvalidRateLimitConfig)", async () => {
       const params = {
         ...baseParams,
         burnRateLimit: new BN(1_000_000),
-        burnRateDuration: new BN(0),
+        burnRatePeriodSlots: new BN(0),
       };
       await voteConfig(admin1, params);
 
@@ -2257,17 +2280,17 @@ describe("solana-bridge-program", () => {
 
     it("token bucket: burn burst up to the limit succeeds, the next burn is rejected", async () => {
       const LIMIT = new BN(3_000_000);
-      const DURATION = new BN(10);
+      const PERIOD = new BN(1_000_000);
 
       await voteConfig(admin1, {
         ...baseParams,
         burnRateLimit: LIMIT,
-        burnRateDuration: DURATION,
+        burnRatePeriodSlots: PERIOD,
       });
       await voteConfig(admin2, {
         ...baseParams,
         burnRateLimit: LIMIT,
-        burnRateDuration: DURATION,
+        burnRatePeriodSlots: PERIOD,
       });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -2291,27 +2314,38 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("token bucket: burn bucket refills after the duration elapses", async () => {
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const durationSecs = config.burnRate.duration.toNumber();
+    it("token bucket: burn bucket refills after the period elapses", async () => {
+      const LIMIT = new BN(3_000_000);
+      const PERIOD = new BN(20);
 
-      await new Promise((resolve) =>
-        setTimeout(resolve, (durationSecs + 2) * 1000)
-      );
+      await voteConfig(admin1, {
+        ...baseParams,
+        burnRateLimit: LIMIT,
+        burnRatePeriodSlots: PERIOD,
+      });
+      await voteConfig(admin2, {
+        ...baseParams,
+        burnRateLimit: LIMIT,
+        burnRatePeriodSlots: PERIOD,
+      });
 
-      await burn(config.burnRate.limit);
+      await burn(LIMIT);
+
+      await waitForSlots(connection, PERIOD.toNumber() + 5);
+
+      await burn(LIMIT);
     });
 
     it("disables the burn rate limit by setting the limit to 0", async () => {
       await voteConfig(admin1, {
         ...baseParams,
         burnRateLimit: new BN(0),
-        burnRateDuration: new BN(0),
+        burnRatePeriodSlots: new BN(0),
       });
       await voteConfig(admin2, {
         ...baseParams,
         burnRateLimit: new BN(0),
-        burnRateDuration: new BN(0),
+        burnRatePeriodSlots: new BN(0),
       });
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
