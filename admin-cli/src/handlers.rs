@@ -367,6 +367,27 @@ pub fn handle_revoke_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> 
     Ok(())
 }
 
+pub fn handle_migrate_v2(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Migrating bridge config to v2 layout...");
+    println!("  Bridge Config: {}", bridge_config);
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::MigrateV2 {
+            deployer: program.payer(),
+            bridge_config,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::MigrateV2 {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
 pub fn handle_replace_bridge_authority(
     program: &Program<Arc<Keypair>>,
     bridge_authority: Pubkey,

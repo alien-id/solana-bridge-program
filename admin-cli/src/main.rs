@@ -1,5 +1,5 @@
 use admin_cli::handlers::{
-    handle_bridge, handle_disable, handle_info, handle_order_info,
+    handle_bridge, handle_disable, handle_info, handle_migrate_v2, handle_order_info,
     handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
 };
@@ -117,6 +117,7 @@ enum Commands {
         #[arg(long)]
         order_id: u64,
     },
+    MigrateV2,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -291,6 +292,7 @@ fn main() -> Result<()> {
             handle_bridge(&program, amount, addr)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
+        Commands::MigrateV2 => handle_migrate_v2(&program)?,
     }
 
     Ok(())
