@@ -529,15 +529,15 @@ describe("solana-bridge-program", () => {
   }
 
   describe("initialize", () => {
-    it("creates BridgeConfig with both pause flags false and rate limiter defaults zeroed", async () => {
+    it("creates BridgeConfig with both pause flags false and the mint rate limiter set", async () => {
       const txSig = await program.methods
         .initialize({
           admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey],
           enableThreshold: ENABLE_THRESHOLD,
           bridgeAuthority: bridgeAuthority.publicKey,
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
-          mintRateLimit: new BN(0),
-          mintRatePeriodSlots: new BN(0),
+          mintRateLimit: PER_TX_CAP,
+          mintRatePeriodSlots: new BN(216_000),
           perTxCapMint: PER_TX_CAP,
           perTxCapBurn: PER_TX_CAP,
         })
@@ -557,13 +557,9 @@ describe("solana-bridge-program", () => {
       assert.isTrue(config.bridgeAuthority.equals(bridgeAuthority.publicKey));
       assert.isTrue(config.walnMint.equals(walnMint));
       assert.isTrue(config.totalMintedWaln.eqn(0));
-      assert.equal(
-        config.mintRate.limit.toString(),
-        "0",
-        "mint rate limit disabled by default"
-      );
-      assert.equal(config.mintRate.periodSlots.toString(), "0");
-      assert.equal(config.mintRate.remaining.toString(), "0");
+      assert.equal(config.mintRate.limit.toString(), PER_TX_CAP.toString());
+      assert.equal(config.mintRate.periodSlots.toString(), "216000");
+      assert.equal(config.mintRate.remaining.toString(), PER_TX_CAP.toString());
       assert.equal(config.perTxCapMint.toString(), PER_TX_CAP.toString());
       assert.equal(config.perTxCapBurn.toString(), PER_TX_CAP.toString());
       assert.isTrue(
@@ -605,8 +601,8 @@ describe("solana-bridge-program", () => {
             enableThreshold: ENABLE_THRESHOLD,
             bridgeAuthority: bridgeAuthority.publicKey,
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
-            mintRateLimit: new BN(0),
-            mintRatePeriodSlots: new BN(0),
+            mintRateLimit: PER_TX_CAP,
+            mintRatePeriodSlots: new BN(216_000),
             perTxCapMint: PER_TX_CAP,
             perTxCapBurn: PER_TX_CAP,
           })
@@ -1593,34 +1589,40 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("disables the rate limit by setting the limit to 0 and mints freely", async () => {
-      await voteConfig(admin1, {
+    it("rejects a governance vote that sets the mint rate limit to 0 (InvalidRateLimitConfig)", async () => {
+      const zeroParams = {
         ...baseParams,
         mintRateLimit: new BN(0),
-        mintRatePeriodSlots: new BN(0),
+        mintRatePeriodSlots: new BN(20),
+      };
+      await voteConfig(admin1, zeroParams);
+
+      try {
+        await voteConfig(admin2, zeroParams);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
+      }
+
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      await voteConfig(admin1, {
+        ...baseParams,
+        mintRateLimit: PER_TX_CAP,
+        mintRatePeriodSlots: new BN(216_000),
       });
       await voteConfig(admin2, {
         ...baseParams,
-        mintRateLimit: new BN(0),
-        mintRatePeriodSlots: new BN(0),
+        mintRateLimit: PER_TX_CAP,
+        mintRatePeriodSlots: new BN(216_000),
       });
 
-      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(config.mintRate.limit.toString(), "0");
-
-      await mintViaRedeemVoucher(
-        rateLimitRecipient,
-        rateLimitRecipient.publicKey,
-        rateLimitAta,
-        new BN(5_000_000)
-      );
-
-      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.mintRate.remaining.toString(),
-        "0",
-        "remaining stays untouched while the limit is disabled"
-      );
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.mintRate.limit.toString(), PER_TX_CAP.toString());
     });
 
     it("migrate_v2 on an already-current account fails with AlreadyMigrated", async () => {

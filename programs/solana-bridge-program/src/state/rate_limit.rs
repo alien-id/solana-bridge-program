@@ -11,17 +11,12 @@ pub struct RateLimit {
 
 impl RateLimit {
     pub fn validate_config(&self) -> Result<()> {
-        if self.limit > 0 {
-            require!(self.period_slots > 0, BridgeError::InvalidRateLimitConfig);
-        }
+        require!(self.limit > 0, BridgeError::InvalidRateLimitConfig);
+        require!(self.period_slots > 0, BridgeError::InvalidRateLimitConfig);
         Ok(())
     }
 
     pub fn consume(&mut self, now_slot: u64, amount: u64) -> Result<()> {
-        if self.limit == 0 {
-            return Ok(());
-        }
-
         let elapsed = now_slot.saturating_sub(self.last_slot);
 
         let current = if elapsed >= self.period_slots {
