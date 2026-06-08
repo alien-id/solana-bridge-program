@@ -18,7 +18,7 @@ pub mod solana_bridge_program {
         initialize::handler(ctx, params)
     }
 
-    pub fn redeem_voucher(ctx: Context<RedeemVoucher>, voucher_id: u64, amount: u64, recipient: Pubkey) -> Result<()> {
+    pub fn redeem_voucher(ctx: Context<RedeemVoucher>, voucher_id: [u8; 32], amount: u64, recipient: Pubkey) -> Result<()> {
         redeem_voucher::handler(ctx, voucher_id, amount, recipient)
     }
 

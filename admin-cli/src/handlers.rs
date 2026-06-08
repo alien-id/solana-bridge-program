@@ -298,14 +298,14 @@ pub fn handle_vote_update_config(
 
 pub fn handle_redeem_voucher(
     program: &Program<Arc<Keypair>>,
-    voucher_id: u64,
+    voucher_id: [u8; 32],
     amount: u64,
     recipient: Pubkey,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
     let (mint_authority, _) = get_mint_authority_address(&program_id);
-    let (voucher_record, _) = get_voucher_address(&program_id, voucher_id);
+    let (voucher_record, _) = get_voucher_address(&program_id, &voucher_id);
 
     let config: BridgeConfig = program
         .account::<BridgeConfig>(bridge_config_pubkey)
@@ -318,7 +318,7 @@ pub fn handle_redeem_voucher(
         &anchor_spl::token_2022::ID,
     );
 
-    println!("Redeeming voucher {}...", voucher_id);
+    println!("Redeeming voucher {}...", hex::encode(voucher_id));
     println!("  Recipient:            {}", recipient);
     println!("  Amount:               {} ({:.6} WALN)", amount, amount as f64 / 1e9);
 

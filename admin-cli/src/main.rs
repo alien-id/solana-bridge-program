@@ -94,8 +94,8 @@ enum Commands {
         supply_check_enabled: Option<bool>,
     },
     RedeemVoucher {
-        #[arg(long)]
-        voucher_id: u64,
+        #[arg(long, help = "Voucher ID as a 64-character hex string (32 bytes)")]
+        voucher_id: String,
         #[arg(long)]
         amount: u64,
         #[arg(long)]
@@ -265,6 +265,11 @@ fn main() -> Result<()> {
             amount,
             recipient,
         } => {
+            let voucher_id_bytes = hex::decode(&voucher_id)
+                .map_err(|e| anyhow!("Invalid voucher_id hex: {}", e))?;
+            let voucher_id: [u8; 32] = voucher_id_bytes
+                .try_into()
+                .map_err(|_| anyhow!("voucher_id must be exactly 32 bytes (64 hex chars)"))?;
             let recipient = recipient
                 .parse::<Pubkey>()
                 .map_err(|e| anyhow!("Invalid recipient pubkey: {}", e))?;

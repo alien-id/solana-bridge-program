@@ -123,6 +123,12 @@ describe("solana-bridge-program", () => {
   let newBridgeAuthority: Keypair;
   let voucherCounter = 0;
 
+  function nextVoucherId(): Buffer {
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64LE(BigInt(voucherCounter++));
+    return createHash("sha256").update(buf).digest();
+  }
+
   const walnMintKeypair = Keypair.generate();
   let walnMint: PublicKey;
   let bridgeConfigPda: PublicKey;
@@ -453,25 +459,21 @@ describe("solana-bridge-program", () => {
   function buildVoucherMessage(
     amount: BN,
     recipientPubkey: PublicKey,
-    voucherId: BN
+    voucherId: Buffer
   ): Buffer {
     const amountBuf = Buffer.alloc(8);
     amountBuf.writeBigUInt64BE(BigInt(amount.toString()));
-    const voucherIdBuf = Buffer.alloc(8);
-    voucherIdBuf.writeBigUInt64BE(BigInt(voucherId.toString()));
     const payload = Buffer.concat([
       amountBuf,
       recipientPubkey.toBuffer(),
-      voucherIdBuf,
+      voucherId,
     ]);
     return createHash("sha256").update(payload).digest();
   }
 
-  function findVoucherRecordPda(voucherId: BN): PublicKey {
-    const idBuf = Buffer.alloc(8);
-    idBuf.writeBigUInt64LE(BigInt(voucherId.toString()));
+  function findVoucherRecordPda(voucherId: Buffer): PublicKey {
     const [pda] = PublicKey.findProgramAddressSync(
-      [VOUCHER_SEED, idBuf],
+      [VOUCHER_SEED, voucherId],
       program.programId
     );
     return pda;
@@ -483,12 +485,12 @@ describe("solana-bridge-program", () => {
     recipientAta: PublicKey,
     amount: BN,
     opts?: {
-      voucherIdOverride?: BN;
+      voucherIdOverride?: Buffer;
       authorityPrivKeyOverride?: Uint8Array;
       authorityPubkeyOverride?: PublicKey;
     }
   ): Promise<string> {
-    const voucherId = opts?.voucherIdOverride ?? new BN(voucherCounter++);
+    const voucherId = opts?.voucherIdOverride ?? nextVoucherId();
     let privKey: Uint8Array;
     let pubkey: PublicKey;
     if (opts?.authorityPrivKeyOverride && opts?.authorityPubkeyOverride) {
@@ -513,7 +515,7 @@ describe("solana-bridge-program", () => {
     const voucherRecordPda = findVoucherRecordPda(voucherId);
 
     const redeemIx = await program.methods
-      .redeemVoucher(voucherId, amount, recipientPubkey)
+      .redeemVoucher([...voucherId], amount, recipientPubkey)
       .accountsPartial({
         payer: payer.publicKey,
         walnMint,
@@ -791,7 +793,7 @@ describe("solana-bridge-program", () => {
     it("fails when mint is paused", async () => {
       await disableMint();
 
-      const voucherId = new BN(voucherCounter++);
+      const voucherId = nextVoucherId();
       const amount = new BN(100);
       const message = buildVoucherMessage(
         amount,
@@ -809,7 +811,7 @@ describe("solana-bridge-program", () => {
 
       try {
         const redeemIx = await program.methods
-          .redeemVoucher(voucherId, amount, recipient.publicKey)
+          .redeemVoucher([...voucherId], amount, recipient.publicKey)
           .accountsPartial({
             payer: recipient.publicKey,
             walnMint,
@@ -839,7 +841,7 @@ describe("solana-bridge-program", () => {
     });
 
     it("InvalidAmount — amount=0 is rejected", async () => {
-      const voucherId = new BN(voucherCounter++);
+      const voucherId = nextVoucherId();
       const amount = new BN(0);
       const message = buildVoucherMessage(
         amount,
@@ -857,7 +859,7 @@ describe("solana-bridge-program", () => {
 
       try {
         const redeemIx = await program.methods
-          .redeemVoucher(voucherId, amount, recipient.publicKey)
+          .redeemVoucher([...voucherId], amount, recipient.publicKey)
           .accountsPartial({
             payer: recipient.publicKey,
             walnMint,
@@ -884,7 +886,7 @@ describe("solana-bridge-program", () => {
     });
 
     it("wrong authority signature → rejected", async () => {
-      const voucherId = new BN(voucherCounter++);
+      const voucherId = nextVoucherId();
       const amount = new BN(100);
       const message = buildVoucherMessage(
         amount,
@@ -903,7 +905,7 @@ describe("solana-bridge-program", () => {
 
       try {
         const redeemIx = await program.methods
-          .redeemVoucher(voucherId, amount, recipient.publicKey)
+          .redeemVoucher([...voucherId], amount, recipient.publicKey)
           .accountsPartial({
             payer: recipient.publicKey,
             walnMint,
@@ -973,7 +975,7 @@ describe("solana-bridge-program", () => {
 
     it("reused voucher_id is rejected (double-spend protection)", async () => {
       const amount = new BN(100);
-      const voucherId = new BN(voucherCounter++);
+      const voucherId = nextVoucherId();
 
       await mintViaRedeemVoucher(
         recipient,
@@ -1003,7 +1005,7 @@ describe("solana-bridge-program", () => {
 
     it("voucher_record PDA exists after redemption (marker account)", async () => {
       const amount = new BN(777_000);
-      const voucherId = new BN(voucherCounter++);
+      const voucherId = nextVoucherId();
       const voucherRecordPda = findVoucherRecordPda(voucherId);
 
       await mintViaRedeemVoucher(

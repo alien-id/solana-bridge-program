@@ -13,7 +13,7 @@ use crate::events::VoucherRedeemed;
 use crate::state::{BridgeConfig, VoucherRecord};
 
 #[derive(Accounts)]
-#[instruction(voucher_id: u64, amount: u64, recipient: Pubkey)]
+#[instruction(voucher_id: [u8; 32], amount: u64, recipient: Pubkey)]
 pub struct RedeemVoucher<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
@@ -54,7 +54,7 @@ pub struct RedeemVoucher<'info> {
         init,
         payer = payer,
         space = 8,
-        seeds = [VOUCHER_SEED, &voucher_id.to_le_bytes()],
+        seeds = [VOUCHER_SEED, &voucher_id],
         bump,
     )]
     pub voucher_record: Account<'info, VoucherRecord>,
@@ -68,16 +68,14 @@ pub struct RedeemVoucher<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
-/// Signed message = SHA-256(amount_be8 || recipient_32 || voucher_id_be8) → 32 bytes
-/// (`amount` and `voucher_id` are big-endian — see `to_be_bytes()` below; the
-/// off-chain signer MUST match this byte order or verification will fail.)
+/// Signed message = SHA-256(amount_le8 || recipient_32 || voucher_id_32) → 32 bytes
 
 fn verify_ed25519_ix(
     instructions_sysvar: &AccountInfo,
     expected_pubkey: &Pubkey,
     amount: u64,
     recipient: &Pubkey,
-    voucher_id: u64,
+    voucher_id: &[u8; 32],
 ) -> Result<()> {
     let current_idx = load_current_index_checked(instructions_sysvar)? as usize;
     require!(current_idx > 0, BridgeError::InvalidVoucherSignature);
@@ -131,7 +129,7 @@ fn verify_ed25519_ix(
     let expected_digest = hashv(&[
         &amount.to_be_bytes(),
         recipient.as_ref(),
-        &voucher_id.to_be_bytes(),
+        voucher_id.as_ref(),
     ]);
 
     require!(
@@ -144,7 +142,7 @@ fn verify_ed25519_ix(
 
 pub fn handler(
     ctx: Context<RedeemVoucher>,
-    voucher_id: u64,
+    voucher_id: [u8; 32],
     amount: u64,
     recipient: Pubkey,
 ) -> Result<()> {
@@ -164,7 +162,7 @@ pub fn handler(
         &config.bridge_authority,
         amount,
         &recipient,
-        voucher_id,
+        &voucher_id,
     )?;
 
     let clock = Clock::get()?;
