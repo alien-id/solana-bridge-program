@@ -41,4 +41,8 @@ pub mod solana_bridge_program {
     pub fn revoke_config_vote(ctx: Context<RevokeConfigVote>) -> Result<()> {
         revoke_config_vote::handler(ctx)
     }
+
+    pub fn migrate_v2(ctx: Context<MigrateV2>) -> Result<()> {
+        migrate_v2::handler(ctx)
+    }
 }
