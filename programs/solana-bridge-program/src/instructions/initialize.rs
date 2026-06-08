@@ -14,8 +14,6 @@ pub struct InitializeParams {
     pub min_bridge_amount: u64,
     pub mint_rate_limit: u64,
     pub mint_rate_period_slots: u64,
-    pub burn_rate_limit: u64,
-    pub burn_rate_period_slots: u64,
     pub per_tx_cap_mint: u64,
     pub per_tx_cap_burn: u64,
 }
@@ -75,14 +73,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         remaining: params.mint_rate_limit,
         last_slot: 0,
     };
-    let burn_rate = RateLimit {
-        limit: params.burn_rate_limit,
-        period_slots: params.burn_rate_period_slots,
-        remaining: params.burn_rate_limit,
-        last_slot: 0,
-    };
     mint_rate.validate_config()?;
-    burn_rate.validate_config()?;
 
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
@@ -112,7 +103,6 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.config_votes = [false; NUM_ADMINS];
     config.pending_config_hash = [0u8; 32];
     config.mint_rate = mint_rate;
-    config.burn_rate = burn_rate;
     config.per_tx_cap_mint = params.per_tx_cap_mint;
     config.per_tx_cap_burn = params.per_tx_cap_burn;
     config.total_burned = 0;

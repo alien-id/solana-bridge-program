@@ -538,8 +538,6 @@ describe("solana-bridge-program", () => {
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
           mintRateLimit: new BN(0),
           mintRatePeriodSlots: new BN(0),
-          burnRateLimit: new BN(0),
-          burnRatePeriodSlots: new BN(0),
           perTxCapMint: PER_TX_CAP,
           perTxCapBurn: PER_TX_CAP,
         })
@@ -566,13 +564,6 @@ describe("solana-bridge-program", () => {
       );
       assert.equal(config.mintRate.periodSlots.toString(), "0");
       assert.equal(config.mintRate.remaining.toString(), "0");
-      assert.equal(
-        config.burnRate.limit.toString(),
-        "0",
-        "burn rate limit disabled by default"
-      );
-      assert.equal(config.burnRate.periodSlots.toString(), "0");
-      assert.equal(config.burnRate.remaining.toString(), "0");
       assert.equal(config.perTxCapMint.toString(), PER_TX_CAP.toString());
       assert.equal(config.perTxCapBurn.toString(), PER_TX_CAP.toString());
       assert.isTrue(
@@ -616,8 +607,6 @@ describe("solana-bridge-program", () => {
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
             mintRateLimit: new BN(0),
             mintRatePeriodSlots: new BN(0),
-            burnRateLimit: new BN(0),
-            burnRatePeriodSlots: new BN(0),
             perTxCapMint: PER_TX_CAP,
             perTxCapBurn: PER_TX_CAP,
           })
@@ -1048,8 +1037,6 @@ describe("solana-bridge-program", () => {
       bridgeAuthority: null,
       mintRateLimit: null,
       mintRatePeriodSlots: null,
-      burnRateLimit: null,
-      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -1250,8 +1237,6 @@ describe("solana-bridge-program", () => {
       bridgeAuthority: null,
       mintRateLimit: null,
       mintRatePeriodSlots: null,
-      burnRateLimit: null,
-      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -1437,8 +1422,6 @@ describe("solana-bridge-program", () => {
       bridgeAuthority: null,
       mintRateLimit: null,
       mintRatePeriodSlots: null,
-      burnRateLimit: null,
-      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -2174,8 +2157,6 @@ describe("solana-bridge-program", () => {
       bridgeAuthority: null,
       mintRateLimit: null,
       mintRatePeriodSlots: null,
-      burnRateLimit: null,
-      burnRatePeriodSlots: null,
       perTxCapMint: null,
       perTxCapBurn: null,
       minBridgeAmount: null,
@@ -2256,100 +2237,5 @@ describe("solana-bridge-program", () => {
         .rpc();
     });
 
-    it("rejects a burn rate limit with period_slots = 0 (InvalidRateLimitConfig)", async () => {
-      const params = {
-        ...baseParams,
-        burnRateLimit: new BN(1_000_000),
-        burnRatePeriodSlots: new BN(0),
-      };
-      await voteConfig(admin1, params);
-
-      try {
-        await voteConfig(admin2, params);
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
-      }
-
-      await program.methods
-        .revokeConfigVote()
-        .accountsPartial({ admin: admin1.publicKey })
-        .signers([admin1])
-        .rpc();
-    });
-
-    it("token bucket: burn burst up to the limit succeeds, the next burn is rejected", async () => {
-      const LIMIT = new BN(3_000_000);
-      const PERIOD = new BN(1_000_000);
-
-      await voteConfig(admin1, {
-        ...baseParams,
-        burnRateLimit: LIMIT,
-        burnRatePeriodSlots: PERIOD,
-      });
-      await voteConfig(admin2, {
-        ...baseParams,
-        burnRateLimit: LIMIT,
-        burnRatePeriodSlots: PERIOD,
-      });
-
-      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(config.burnRate.limit.toString(), LIMIT.toString());
-      assert.equal(config.burnRate.remaining.toString(), LIMIT.toString());
-
-      await burn(LIMIT);
-
-      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(
-        config.burnRate.remaining.toString(),
-        "0",
-        "burn bucket drained to zero after a full-limit burn"
-      );
-
-      try {
-        await burn(LIMIT);
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.message || JSON.stringify(e)).to.include("RateLimitExceeded");
-      }
-    });
-
-    it("token bucket: burn bucket refills after the period elapses", async () => {
-      const LIMIT = new BN(3_000_000);
-      const PERIOD = new BN(20);
-
-      await voteConfig(admin1, {
-        ...baseParams,
-        burnRateLimit: LIMIT,
-        burnRatePeriodSlots: PERIOD,
-      });
-      await voteConfig(admin2, {
-        ...baseParams,
-        burnRateLimit: LIMIT,
-        burnRatePeriodSlots: PERIOD,
-      });
-
-      await burn(LIMIT);
-
-      await waitForSlots(connection, PERIOD.toNumber() + 5);
-
-      await burn(LIMIT);
-    });
-
-    it("disables the burn rate limit by setting the limit to 0", async () => {
-      await voteConfig(admin1, {
-        ...baseParams,
-        burnRateLimit: new BN(0),
-        burnRatePeriodSlots: new BN(0),
-      });
-      await voteConfig(admin2, {
-        ...baseParams,
-        burnRateLimit: new BN(0),
-        burnRatePeriodSlots: new BN(0),
-      });
-
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.equal(config.burnRate.limit.toString(), "0");
-    });
   });
 });

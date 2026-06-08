@@ -1,6 +1,4 @@
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::program::invoke;
-use anchor_lang::solana_program::system_instruction;
 use anchor_lang::Discriminator;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
@@ -46,8 +44,6 @@ pub struct MigrateV2<'info> {
         bump,
     )]
     pub bridge_config: UncheckedAccount<'info>,
-
-    pub system_program: Program<'info, System>,
 }
 
 pub fn handler(ctx: Context<MigrateV2>) -> Result<()> {
@@ -55,7 +51,7 @@ pub fn handler(ctx: Context<MigrateV2>) -> Result<()> {
     let new_size = 8 + BridgeConfig::INIT_SPACE;
     let current_size = account_info.data_len();
 
-    require!(current_size < new_size, BridgeError::AlreadyMigrated);
+    require!(current_size > new_size, BridgeError::AlreadyMigrated);
 
     let v1 = {
         let data = account_info.try_borrow_data()?;
@@ -63,21 +59,6 @@ pub fn handler(ctx: Context<MigrateV2>) -> Result<()> {
         let mut slice: &[u8] = &data[8..];
         BridgeConfigV1::deserialize(&mut slice).map_err(|_| error!(BridgeError::Overflow))?
     };
-
-    let rent = Rent::get()?;
-    let new_minimum_balance = rent.minimum_balance(new_size);
-    let current_lamports = account_info.lamports();
-    if new_minimum_balance > current_lamports {
-        let lamports_diff = new_minimum_balance.saturating_sub(current_lamports);
-        invoke(
-            &system_instruction::transfer(ctx.accounts.deployer.key, account_info.key, lamports_diff),
-            &[
-                ctx.accounts.deployer.to_account_info(),
-                account_info.clone(),
-                ctx.accounts.system_program.to_account_info(),
-            ],
-        )?;
-    }
 
     account_info.resize(new_size)?;
 
@@ -101,7 +82,6 @@ pub fn handler(ctx: Context<MigrateV2>) -> Result<()> {
         per_tx_cap_mint: 0,
         per_tx_cap_burn: 0,
         mint_rate: RateLimit::default(),
-        burn_rate: RateLimit::default(),
     };
 
     let mut data = account_info.try_borrow_mut_data()?;

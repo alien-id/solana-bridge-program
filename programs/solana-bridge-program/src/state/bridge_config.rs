@@ -30,5 +30,4 @@ pub struct BridgeConfig {
     pub per_tx_cap_mint: u64,
     pub per_tx_cap_burn: u64,
     pub mint_rate: RateLimit,
-    pub burn_rate: RateLimit,
 }

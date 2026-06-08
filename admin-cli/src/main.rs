@@ -58,10 +58,6 @@ enum Commands {
         mint_rate_limit: u64,
         #[arg(long, default_value = "0")]
         mint_rate_period_slots: u64,
-        #[arg(long, default_value = "0")]
-        burn_rate_limit: u64,
-        #[arg(long, default_value = "0")]
-        burn_rate_period_slots: u64,
         #[arg(long)]
         per_tx_cap_mint: u64,
         #[arg(long)]
@@ -88,10 +84,6 @@ enum Commands {
         mint_rate_limit: Option<u64>,
         #[arg(long)]
         mint_rate_period_slots: Option<u64>,
-        #[arg(long)]
-        burn_rate_limit: Option<u64>,
-        #[arg(long)]
-        burn_rate_period_slots: Option<u64>,
         #[arg(long)]
         per_tx_cap_mint: Option<u64>,
         #[arg(long)]
@@ -204,8 +196,6 @@ fn main() -> Result<()> {
             min_bridge_amount,
             mint_rate_limit,
             mint_rate_period_slots,
-            burn_rate_limit,
-            burn_rate_period_slots,
             per_tx_cap_mint,
             per_tx_cap_burn,
         } => {
@@ -233,8 +223,6 @@ fn main() -> Result<()> {
                 min_bridge_amount,
                 mint_rate_limit,
                 mint_rate_period_slots,
-                burn_rate_limit,
-                burn_rate_period_slots,
                 per_tx_cap_mint,
                 per_tx_cap_burn,
             )?
@@ -248,8 +236,6 @@ fn main() -> Result<()> {
             replace_admin_pubkey,
             mint_rate_limit,
             mint_rate_period_slots,
-            burn_rate_limit,
-            burn_rate_period_slots,
             per_tx_cap_mint,
             per_tx_cap_burn,
             min_bridge_amount,
@@ -270,8 +256,6 @@ fn main() -> Result<()> {
                 replace_admin_pubkey,
                 mint_rate_limit,
                 mint_rate_period_slots,
-                burn_rate_limit,
-                burn_rate_period_slots,
                 per_tx_cap_mint,
                 per_tx_cap_burn,
                 min_bridge_amount,
