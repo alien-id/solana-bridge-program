@@ -48,3 +48,9 @@ pub struct AdminReplaced {
     pub old_pubkey: Pubkey,
     pub new_pubkey: Pubkey,
 }
+
+#[event]
+pub struct BridgeAuthorityRotated {
+    pub old_authority: Pubkey,
+    pub new_authority: Pubkey,
+}

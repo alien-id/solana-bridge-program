@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use solana_sha256_hasher::hashv;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::AdminReplaced;
+use crate::events::{AdminReplaced, BridgeAuthorityRotated};
 use crate::state::BridgeConfig;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -98,7 +98,14 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
             config.enable_threshold = threshold;
         }
         if let Some(authority) = params.bridge_authority {
+            let old_authority = config.bridge_authority;
             config.bridge_authority = authority;
+            if old_authority != authority {
+                emit!(BridgeAuthorityRotated {
+                    old_authority,
+                    new_authority: authority,
+                });
+            }
         }
         if let Some(v) = params.mint_rate_limit {
             config.mint_rate.limit = v;

@@ -439,7 +439,7 @@ describe("solana-bridge-program", () => {
     signer: Keypair,
     params: Parameters<typeof program.methods.voteUpdateConfig>[0]
   ) {
-    await program.methods
+    return await program.methods
       .voteUpdateConfig(params)
       .accountsPartial({ admin: signer.publicKey })
       .signers([signer])
@@ -1095,8 +1095,8 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("2nd vote applies config update and resets config votes", async () => {
-      await voteConfig(admin2, {
+    it("2nd vote applies config update, resets votes, emits BridgeAuthorityRotated", async () => {
+      const sig = await voteConfig(admin2, {
         ...baseParams,
         bridgeAuthority: newBridgeAuthority.publicKey,
       });
@@ -1106,6 +1106,27 @@ describe("solana-bridge-program", () => {
         config.bridgeAuthority.equals(newBridgeAuthority.publicKey)
       );
       assert.deepEqual(config.configVotes, [false, false, false]);
+
+      let txInfo = null;
+      for (let i = 0; i < 5 && !txInfo; i++) {
+        txInfo = await connection.getTransaction(sig, {
+          commitment: "confirmed",
+          maxSupportedTransactionVersion: 0,
+        });
+        if (!txInfo) await new Promise((r) => setTimeout(r, 500));
+      }
+      const parser = new anchor.EventParser(program.programId, program.coder);
+      const events = [...parser.parseLogs(txInfo.meta.logMessages)];
+      const rotated = events.find(
+        (e) => e.name.toLowerCase() === "bridgeauthorityrotated"
+      );
+      assert.isOk(rotated, "BridgeAuthorityRotated emitted on rotation");
+      assert.isTrue(
+        rotated.data.newAuthority.equals(newBridgeAuthority.publicKey)
+      );
+      assert.isTrue(
+        rotated.data.oldAuthority.equals(bridgeAuthority.publicKey)
+      );
     });
 
     it("rejects replace_admin with duplicate admin pubkey", async () => {
