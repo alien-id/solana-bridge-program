@@ -82,6 +82,8 @@ pub fn handler(ctx: Context<MigrateV2>) -> Result<()> {
         per_tx_cap_mint: 0,
         per_tx_cap_burn: 0,
         mint_rate: RateLimit::default(),
+        config_timelock_secs: 0,
+        pending_config_eta: 0,
     };
 
     let mut data = account_info.try_borrow_mut_data()?;

@@ -109,6 +109,7 @@ pub fn handle_initialize(
     mint_rate_period_slots: u64,
     per_tx_cap_mint: u64,
     per_tx_cap_burn: u64,
+    config_timelock_secs: u32,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -147,6 +148,7 @@ pub fn handle_initialize(
                 mint_rate_period_slots,
                 per_tx_cap_mint,
                 per_tx_cap_burn,
+                config_timelock_secs,
             },
         })
         .send()?;
@@ -213,6 +215,7 @@ pub fn handle_vote_update_config(
     per_tx_cap_burn: Option<u64>,
     min_bridge_amount: Option<u64>,
     supply_check_enabled: Option<bool>,
+    config_timelock_secs: Option<u32>,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
@@ -245,24 +248,23 @@ pub fn handle_vote_update_config(
     if let Some(v) = supply_check_enabled {
         println!("  supply_check_enabled: {}", v);
     }
+    if let Some(v) = config_timelock_secs {
+        println!("  config_timelock_secs: {} s", v);
+    }
 
-    let replace_admin = match (replace_admin_index, replace_admin_pubkey) {
-        (Some(index), Some(new_pubkey)) => Some(ReplaceAdmin { index, new_pubkey }),
-        (None, None) => None,
-        _ => return Err(anyhow!("Both --replace-admin-index and --replace-admin-pubkey must be provided together")),
-    };
-
-    let params = UpdateConfigParams {
+    let params = build_config_params(
         enable_threshold,
         bridge_authority,
-        replace_admin,
+        replace_admin_index,
+        replace_admin_pubkey,
         mint_rate_limit,
         mint_rate_period_slots,
         per_tx_cap_mint,
         per_tx_cap_burn,
         min_bridge_amount,
         supply_check_enabled,
-    };
+        config_timelock_secs,
+    )?;
 
     let tx = program
         .request()
@@ -368,6 +370,7 @@ pub fn handle_replace_bridge_authority(
         per_tx_cap_burn: None,
         min_bridge_amount: None,
         supply_check_enabled: None,
+        config_timelock_secs: None,
     };
 
     let tx = program
@@ -377,6 +380,106 @@ pub fn handle_replace_bridge_authority(
             bridge_config,
         })
         .args(solana_bridge_program::instruction::VoteUpdateConfig { params })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_config_params(
+    enable_threshold: Option<u8>,
+    bridge_authority: Option<Pubkey>,
+    replace_admin_index: Option<u8>,
+    replace_admin_pubkey: Option<Pubkey>,
+    mint_rate_limit: Option<u64>,
+    mint_rate_period_slots: Option<u64>,
+    per_tx_cap_mint: Option<u64>,
+    per_tx_cap_burn: Option<u64>,
+    min_bridge_amount: Option<u64>,
+    supply_check_enabled: Option<bool>,
+    config_timelock_secs: Option<u32>,
+) -> Result<UpdateConfigParams> {
+    let replace_admin = match (replace_admin_index, replace_admin_pubkey) {
+        (Some(index), Some(new_pubkey)) => Some(ReplaceAdmin { index, new_pubkey }),
+        (None, None) => None,
+        _ => return Err(anyhow!("Both --replace-admin-index and --replace-admin-pubkey must be provided together")),
+    };
+
+    Ok(UpdateConfigParams {
+        enable_threshold,
+        bridge_authority,
+        mint_rate_limit,
+        mint_rate_period_slots,
+        per_tx_cap_mint,
+        per_tx_cap_burn,
+        min_bridge_amount,
+        config_timelock_secs,
+        replace_admin,
+        supply_check_enabled,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handle_execute_config(
+    program: &Program<Arc<Keypair>>,
+    enable_threshold: Option<u8>,
+    bridge_authority: Option<Pubkey>,
+    replace_admin_index: Option<u8>,
+    replace_admin_pubkey: Option<Pubkey>,
+    mint_rate_limit: Option<u64>,
+    mint_rate_period_slots: Option<u64>,
+    per_tx_cap_mint: Option<u64>,
+    per_tx_cap_burn: Option<u64>,
+    min_bridge_amount: Option<u64>,
+    supply_check_enabled: Option<bool>,
+    config_timelock_secs: Option<u32>,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Executing the queued config change...");
+
+    let params = build_config_params(
+        enable_threshold,
+        bridge_authority,
+        replace_admin_index,
+        replace_admin_pubkey,
+        mint_rate_limit,
+        mint_rate_period_slots,
+        per_tx_cap_mint,
+        per_tx_cap_burn,
+        min_bridge_amount,
+        supply_check_enabled,
+        config_timelock_secs,
+    )?;
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteUpdateConfig {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::ExecuteConfig { params })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_cancel_config(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Cancelling the queued config change...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteUpdateConfig {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::CancelConfig {})
         .send()?;
 
     println!("Transaction successful: {}", tx);

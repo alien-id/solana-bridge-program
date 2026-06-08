@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::{BridgeConfig, RateLimit};
 
@@ -16,6 +16,7 @@ pub struct InitializeParams {
     pub mint_rate_period_slots: u64,
     pub per_tx_cap_mint: u64,
     pub per_tx_cap_burn: u64,
+    pub config_timelock_secs: u32,
 }
 
 #[derive(Accounts)]
@@ -66,6 +67,10 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
 
     require!(params.per_tx_cap_mint > 0, BridgeError::InvalidParam);
     require!(params.per_tx_cap_burn > 0, BridgeError::InvalidParam);
+    require!(
+        params.config_timelock_secs <= MAX_TIMELOCK_SECS,
+        BridgeError::TimelockExceedsMax
+    );
 
     let mint_rate = RateLimit {
         limit: params.mint_rate_limit,
@@ -109,6 +114,8 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.next_order_id = 0;
     config.min_bridge_amount = params.min_bridge_amount;
     config.supply_check_enabled = true;
+    config.config_timelock_secs = params.config_timelock_secs;
+    config.pending_config_eta = 0;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(

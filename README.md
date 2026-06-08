@@ -70,6 +70,15 @@ Both directions have a per-transaction cap (`per_tx_cap_mint` / `per_tx_cap_burn
 | `mint_rate.remaining` | Tokens currently available |
 | `mint_rate.last_slot` | Slot of the last refill/consume |
 
+## Config Timelock
+
+`vote_update_config` collects a 2-of-3 admin vote. Once quorum is reached, the change is either applied immediately or queued behind a timelock, depending on what it does:
+
+- **Applied immediately:** lowering a cap (`per_tx_cap_*` down, `mint_rate.limit` down, `mint_rate.period_slots` up) and `min_bridge_amount` — tightening is a safety move.
+- **Queued for `config_timelock_secs`:** raising a cap, shortening the rate window, rotating `bridge_authority`, replacing an admin, or changing `enable_threshold` / `supply_check_enabled` / `config_timelock_secs` itself.
+
+A queued change is recorded as `pending_config_eta` (unix seconds). After it elapses, any admin calls `execute_config` (re-supplying the same params, matched by hash) to apply it; any single admin may `cancel_config` to veto it during the window. Only one change may be queued at a time. `config_timelock_secs` is operator-set (`0` = no delay), capped at `MAX_TIMELOCK_SECS` (30 days); **changing it waits the *current* timelock**, so the delay can't be weakened faster than the active value allows.
+
 ## Supply Integrity
 
 The contract tracks `total_minted_waln` and `total_burned` internally. Before each mint or execute_order, it compares `total_minted - total_burned` against the on-chain token supply. A mismatch triggers automatic mint pause and emits a `SupplyMismatchPaused` event.
@@ -92,6 +101,9 @@ The contract tracks `total_minted_waln` and `total_burned` internally. Before ea
 | `MintPaused` / `MintUnpaused` | Mint pause state changes |
 | `BurnPaused` / `BurnUnpaused` | Burn pause state changes |
 | `SupplyMismatchPaused` | Supply integrity check failed |
+| `BridgeAuthorityRotated` | `bridge_authority` rotated (on apply) |
+| `ConfigQueued` | A timelocked config change was queued |
+| `ConfigCancelled` | A queued config change was vetoed |
 
 ## State Accounts
 

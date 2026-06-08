@@ -54,4 +54,12 @@ pub enum BridgeError {
     AlreadyMigrated,
     #[msg("Amount exceeds the maximum allowed per transaction")]
     PerTxCapExceeded,
+    #[msg("Config timelock has not elapsed yet")]
+    TimelockNotElapsed,
+    #[msg("No pending config change to execute or cancel")]
+    NoPendingConfig,
+    #[msg("A config change is already pending; execute or cancel it first")]
+    ConfigAlreadyPending,
+    #[msg("Timelock exceeds the maximum allowed")]
+    TimelockExceedsMax,
 }

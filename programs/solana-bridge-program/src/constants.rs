@@ -4,3 +4,4 @@ pub const ORDER_SEED: &[u8] = b"order";
 pub const VOUCHER_SEED: &[u8] = b"voucher";
 pub const NUM_ADMINS: usize = 3;
 pub const SLOTS_PER_DAY: u64 = 216_000;
+pub const MAX_TIMELOCK_SECS: u32 = 2_592_000;
