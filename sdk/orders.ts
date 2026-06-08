@@ -11,9 +11,9 @@ export const HEADER_ENTRY_LEN_OFF = 16;
 export const HEADER_LEN = 18;
 
 export const ENTRY_VERSION_OFF = 0;
-export const ENTRY_AMOUNT_OFF = 2;
-export const ENTRY_ALIEN_OFF = 10;
-export const ENTRY_LEN = 26;
+export const ENTRY_AMOUNT_OFF = 1;
+export const ENTRY_ALIEN_OFF = 9;
+export const ENTRY_LEN = 25;
 
 export const ENTRY_VERSION = 0;
 
@@ -86,7 +86,7 @@ export function decodeOrderEntry(page: Uint8Array, offset: number): OrderEntry {
     throw new Error(`order page: entry offset ${offset} out of range`);
   }
   const buf = Buffer.from(page);
-  const version = buf.readUInt16LE(start + ENTRY_VERSION_OFF);
+  const version = buf.readUInt8(start + ENTRY_VERSION_OFF);
   switch (version) {
     case ENTRY_VERSION:
       return decodeOrderEntryV0(buf, start);

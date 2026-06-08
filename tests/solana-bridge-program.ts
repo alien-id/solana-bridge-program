@@ -2211,19 +2211,19 @@ describe("solana-bridge-program", () => {
         const buf = Buffer.from(info!.data);
 
         assert.equal(
-          buf.readUInt16LE(start + ENTRY_VERSION_OFF),
+          buf.readUInt8(start + ENTRY_VERSION_OFF),
           ENTRY_VERSION,
-          "raw version bytes (u16 LE at offset 0)"
+          "raw version bytes (u8 at offset 0)"
         );
         assert.equal(
           buf.readBigUInt64LE(start + ENTRY_AMOUNT_OFF).toString(),
           KNOWN_AMOUNT.toString(),
-          "raw amount bytes (u64 LE at offset 2)"
+          "raw amount bytes (u64 LE at offset 1)"
         );
         assert.deepEqual(
           Array.from(buf.subarray(start + ENTRY_ALIEN_OFF, start + ENTRY_ALIEN_OFF + 16)),
           KNOWN_ALIEN,
-          "raw alien bytes (16 bytes at offset 10)"
+          "raw alien bytes (16 bytes at offset 9)"
         );
       });
 

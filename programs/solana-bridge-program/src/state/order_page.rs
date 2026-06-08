@@ -27,28 +27,28 @@ pub const HEADER_ENTRY_LEN_OFF: usize = 16;
 pub const HEADER_LEN: usize = 18;
 
 // ---- per-entry layout (packed, no alignment padding) ----
-//   [0..2]    version : u16
-//   [2..10]   amount  : u64
-//   [10..26]  alien   : [u8; 16]
+//   [0..1]    version : u8
+//   [1..9]    amount  : u64
+//   [9..25]   alien   : [u8; 16]
 pub const ENTRY_VERSION_OFF: usize = 0;
-pub const ENTRY_AMOUNT_OFF: usize = 2;
-pub const ENTRY_ALIEN_OFF: usize = 10;
-pub const ENTRY_LEN: usize = 26;
+pub const ENTRY_AMOUNT_OFF: usize = 1;
+pub const ENTRY_ALIEN_OFF: usize = 9;
+pub const ENTRY_LEN: usize = 25;
 
 /// Current entry schema version stamped on every appended entry.
-pub const ENTRY_VERSION: u16 = 0;
+pub const ENTRY_VERSION: u8 = 0;
 
 /// One page == one CPI-created account; capped at `MAX_PERMITTED_DATA_INCREASE`.
 pub const PAGE_LEN: usize = 10_240;
 
 /// Fixed-size entries that fit in a single page after the header.
-pub const PAGE_CAPACITY: usize = (PAGE_LEN - HEADER_LEN) / ENTRY_LEN; // = 393
+pub const PAGE_CAPACITY: usize = (PAGE_LEN - HEADER_LEN) / ENTRY_LEN; // = 408
 
 /// Decoded view of one order-page entry. Not stored as a struct on-chain; this
 /// is only the in-memory shape produced/consumed by the codec below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrderEntry {
-    pub version: u16,
+    pub version: u8,
     pub amount: u64,
     pub alien_address: [u8; 16],
 }
@@ -62,7 +62,7 @@ pub enum OrderPageError {
     /// Requested entry index falls outside the buffer.
     BadEntryOffset,
     /// Entry carries a `version` this build does not know how to decode.
-    UnsupportedVersion(u16),
+    UnsupportedVersion(u8),
 }
 
 /// Write a fresh page header: discriminator, `count = 0`, and this build's
@@ -151,8 +151,7 @@ impl OrderEntry {
     pub fn decode_from(page: &[u8], i: usize) -> Result<Self, OrderPageError> {
         let (start, end) = entry_slice(page, i)?;
         let buf = &page[start..end];
-        let version =
-            u16::from_le_bytes(buf[ENTRY_VERSION_OFF..ENTRY_VERSION_OFF + 2].try_into().unwrap());
+        let version = buf[ENTRY_VERSION_OFF];
         match version {
             ENTRY_VERSION => Ok(decode_v0(buf)),
             v => Err(OrderPageError::UnsupportedVersion(v)),
@@ -160,9 +159,9 @@ impl OrderEntry {
     }
 }
 
-/// version 0: `[0..2] version=0`, `[2..10] amount`, `[10..26] alien`.
+/// version 0: `[0..1] version=0`, `[1..9] amount`, `[9..25] alien`.
 fn encode_v0(e: &OrderEntry, out: &mut [u8]) {
-    out[ENTRY_VERSION_OFF..ENTRY_VERSION_OFF + 2].copy_from_slice(&0u16.to_le_bytes());
+    out[ENTRY_VERSION_OFF] = 0u8;
     out[ENTRY_AMOUNT_OFF..ENTRY_AMOUNT_OFF + 8].copy_from_slice(&e.amount.to_le_bytes());
     out[ENTRY_ALIEN_OFF..ENTRY_ALIEN_OFF + 16].copy_from_slice(&e.alien_address);
 }
