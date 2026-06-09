@@ -1,14 +1,18 @@
-use crate::utils::{get_bridge_config_address, get_mint_authority_address, get_order_address, get_voucher_address};
+use crate::utils::{get_bridge_config_address, get_mint_authority_address, get_order_page_address, get_voucher_address};
 use anchor_client::{solana_sdk::pubkey::Pubkey, Program};
 use anchor_lang::solana_program::system_program;
 use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
     instructions::update_config::{UpdateConfigParams, ReplaceAdmin},
-    state::{BridgeConfig, BridgeOrder, PauseTarget},
+    state::{BridgeConfig, OrderEntry, PauseTarget, read_count},
 };
 use std::sync::Arc;
 use anchor_client::solana_sdk::signature::Keypair;
+
+fn derive_order_count(config: &BridgeConfig) -> u64 {
+    config.total_orders
+}
 
 pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     let program_id = program.id();
@@ -51,7 +55,8 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         config.min_bridge_amount,
         config.min_bridge_amount as f64 / 1e9
     );
-    println!("Next Order ID:         {}", config.next_order_id);
+    println!("Order Count:           {}", derive_order_count(&config));
+    println!("Current Page:          {}", config.current_page);
 
     println!("\n--- Balances ---");
     println!(
@@ -362,6 +367,27 @@ pub fn handle_revoke_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> 
     Ok(())
 }
 
+pub fn handle_migrate_v2(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Migrating bridge config to v2 layout...");
+    println!("  Bridge Config: {}", bridge_config);
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::MigrateV2 {
+            deployer: program.payer(),
+            bridge_config,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::MigrateV2 {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
 pub fn handle_replace_bridge_authority(
     program: &Program<Arc<Keypair>>,
     bridge_authority: Pubkey,
@@ -397,48 +423,64 @@ pub fn handle_replace_bridge_authority(
     Ok(())
 }
 
-pub fn handle_migrate_v1(program: &Program<Arc<Keypair>>) -> Result<()> {
-    let program_id = program.id();
-    let (bridge_config, _) = get_bridge_config_address(&program_id);
-
-    println!("Running v1 migration (reallocating bridge config + enabling supply check)...");
-
-    let tx = program
-        .request()
-        .accounts(solana_bridge_program::accounts::MigrateV1 {
-            deployer: program.payer(),
-            bridge_config,
-            system_program: system_program::ID,
-        })
-        .args(solana_bridge_program::instruction::MigrateV1 {})
-        .send()?;
-
-    println!("Transaction successful: {}", tx);
-    Ok(())
-}
-
 pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
     let program_id = program.id();
-    let (order_pubkey, _) = get_order_address(&program_id, order_id);
+    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
 
-    let order: BridgeOrder = program
-        .account::<BridgeOrder>(order_pubkey)
-        .map_err(|_| anyhow!(
-            "Order {} not found at {}.\nThe order may not exist or may have already been processed.",
+    let config: BridgeConfig = program
+        .account::<BridgeConfig>(bridge_config_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
+
+    let order_count = derive_order_count(&config);
+    if order_id >= order_count {
+        return Err(anyhow!(
+            "Order {} does not exist yet (order_count = {}).",
             order_id,
-            order_pubkey
-        ))?;
+            order_count
+        ));
+    }
+
+    // Positioning is no longer derivable from order_id (pages are self-describing
+    // and may differ in capacity). Walk pages in order, accumulating each page's
+    // own count, until the page holding this global order index is found.
+    let rpc = program.rpc();
+    let mut page_index = 0u64;
+    let mut base = 0u64;
+    let (page_pubkey, offset, data) = loop {
+        let (page_pubkey, _) = get_order_page_address(&program_id, page_index);
+        let data = rpc
+            .get_account_data(&page_pubkey)
+            .map_err(|_| anyhow!(
+                "Order page {} not found at {} while locating order {}.",
+                page_index,
+                page_pubkey,
+                order_id
+            ))?;
+        let count = read_count(&data)
+            .map_err(|e| anyhow!("Order page {} has a bad header: {:?}", page_index, e))?
+            as u64;
+        if order_id < base + count {
+            break (page_pubkey, (order_id - base) as usize, data);
+        }
+        base += count;
+        page_index += 1;
+    };
+
+    let entry = OrderEntry::decode_from(&data, offset)
+        .map_err(|e| anyhow!("Failed to decode order {} (page {}): {:?}", order_id, page_index, e))?;
 
     println!("\n=== Bridge Order #{} ===\n", order_id);
-    println!("Order PDA:             {}", order_pubkey);
-    println!("Order ID:              {}", order.id);
-    println!("Sender:                {}", order.sender);
+    println!("Order ID:              {}", order_id);
+    println!("Page index:            {}", page_index);
+    println!("In-page offset:        {}", offset);
+    println!("Page PDA:              {}", page_pubkey);
+    println!("Entry version:         {}", entry.version);
     println!(
         "Amount:                {} ({:.6} WALN)",
-        order.amount,
-        order.amount as f64 / 1e9
+        entry.amount,
+        entry.amount as f64 / 1e9
     );
-    println!("Alien Address:         {}", hex::encode(order.alien_address));
+    println!("Alien Address:         {}", hex::encode(entry.alien_address));
 
     Ok(())
 }
@@ -465,13 +507,19 @@ pub fn handle_bridge(
             &anchor_spl::token_2022::ID,
         );
 
-    let next_order_id = config.next_order_id;
-    let (order_pubkey, _) = get_order_address(&program_id, next_order_id);
+    let total_orders = derive_order_count(&config);
+    // page_hint is the active page cursor; the program accepts current_page or
+    // current_page + 1 and the +1 (hi) account covers a roll-over in flight.
+    let page_hint = config.current_page;
+    let (order_page_lo, _) = get_order_page_address(&program_id, page_hint);
+    let (order_page_hi, _) = get_order_page_address(&program_id, page_hint + 1);
 
     println!("Bridging {} WALN ({} base units)...", amount as f64 / 1e9, amount);
     println!("  User:                 {}", user);
     println!("  User ATA:             {}", user_token_account);
-    println!("  Order ID:             {}", next_order_id);
+    println!("  Order ID (predicted): {}", total_orders);
+    println!("  Page hint:            {} (lo: {})", page_hint, order_page_lo);
+    println!("  Page hint+1:          {} (hi: {})", page_hint + 1, order_page_hi);
     println!("  Alien address:        {}", hex::encode(alien_address));
 
     let tx = program
@@ -481,11 +529,12 @@ pub fn handle_bridge(
             bridge_config: bridge_config_pubkey,
             waln_mint,
             user_token_account,
-            order: order_pubkey,
+            order_page_lo,
+            order_page_hi,
             token_program: anchor_spl::token_2022::ID,
             system_program: system_program::ID,
         })
-        .args(solana_bridge_program::instruction::Bridge { amount, alien_address })
+        .args(solana_bridge_program::instruction::Bridge { amount, alien_address, page_hint })
         .send()?;
 
     println!("Transaction successful: {}", tx);

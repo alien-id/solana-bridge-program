@@ -34,15 +34,15 @@ pub mod solana_bridge_program {
         update_config::handler(ctx, params)
     }
 
-    pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16]) -> Result<()> {
-        bridge::handler(ctx, amount, alien_address)
+    pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], page_hint: u64) -> Result<()> {
+        bridge::handler(ctx, amount, alien_address, page_hint)
     }
 
     pub fn revoke_config_vote(ctx: Context<RevokeConfigVote>) -> Result<()> {
         revoke_config_vote::handler(ctx)
     }
 
-    pub fn migrate_v1(ctx: Context<MigrateV1>) -> Result<()> {
-        migrate_v1::handler(ctx)
+    pub fn migrate_v2(ctx: Context<MigrateV2>) -> Result<()> {
+        migrate_v2::handler(ctx)
     }
 }

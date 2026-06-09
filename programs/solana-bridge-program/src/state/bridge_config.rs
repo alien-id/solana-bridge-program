@@ -31,7 +31,14 @@ pub struct BridgeConfig {
     pub time_window_start: i64,
     pub time_window_minted: u64,
     pub total_burned: u64,
-    pub next_order_id: u64,
     pub min_bridge_amount: u64,
     pub supply_check_enabled: bool,
+    /// Global running count of orders ever created. A unique, monotonic id /
+    /// statistic only — it does NOT determine an order's page or offset.
+    pub total_orders: u64,
+    /// The page new orders are currently appended to. This is the authoritative
+    /// position cursor: combined with the page's own header `count`, it decides
+    /// where the next order lands. Decoupled from `total_orders` so a future
+    /// entry-size (capacity) change only affects pages created afterwards.
+    pub current_page: u64,
 }

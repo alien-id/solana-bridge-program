@@ -26,6 +26,7 @@ upgradeable = false
 [test.validator]
 bind_address = "127.0.0.1"
 gossip_port = 9100
+limit_ledger_size = "50000000"
 
 [[test.genesis]]
 address = "22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG"

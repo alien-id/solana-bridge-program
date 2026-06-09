@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
-    handle_bridge, handle_disable, handle_info, handle_order_info,
-    handle_initialize, handle_migrate_v1, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_bridge, handle_disable, handle_info, handle_migrate_v2, handle_order_info,
+    handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
@@ -102,7 +102,6 @@ enum Commands {
         recipient: String,
     },
     RevokeConfigVote,
-    MigrateV1,
     ReplaceBridgeAuthority {
         #[arg(long)]
         bridge_authority: String,
@@ -118,6 +117,7 @@ enum Commands {
         #[arg(long)]
         order_id: u64,
     },
+    MigrateV2,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -277,7 +277,6 @@ fn main() -> Result<()> {
             handle_redeem_voucher(&program, voucher_id, amount, recipient)?
         }
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
-        Commands::MigrateV1 => handle_migrate_v1(&program)?,
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
@@ -293,6 +292,7 @@ fn main() -> Result<()> {
             handle_bridge(&program, amount, addr)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
+        Commands::MigrateV2 => handle_migrate_v2(&program)?,
     }
 
     Ok(())
