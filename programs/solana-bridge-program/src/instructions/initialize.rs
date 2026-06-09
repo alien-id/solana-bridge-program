@@ -80,6 +80,15 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     };
     mint_rate.validate_config()?;
 
+    // The supply-integrity check assumes accounting starts from zero
+    // (total_minted_waln = total_burned = 0). A mint that already has supply at
+    // init would make on_chain_supply > expected_supply on the first redeem/bridge
+    // and immediately trip the breaker, so require a fresh, empty mint.
+    require!(
+        ctx.accounts.waln_mint.supply == 0,
+        BridgeError::InvalidParam
+    );
+
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
         require!(
@@ -111,11 +120,12 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.per_tx_cap_mint = params.per_tx_cap_mint;
     config.per_tx_cap_burn = params.per_tx_cap_burn;
     config.total_burned = 0;
-    config.next_order_id = 0;
     config.min_bridge_amount = params.min_bridge_amount;
     config.supply_check_enabled = true;
     config.config_timelock_secs = params.config_timelock_secs;
     config.pending_config_eta = 0;
+    config.total_orders = 0;
+    config.current_page = 0;
 
     let mint_authority_key = ctx.accounts.mint_authority.key();
     let ix = spl_token_2022::instruction::set_authority(

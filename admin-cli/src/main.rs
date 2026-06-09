@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
     handle_bridge, handle_disable, handle_info, handle_order_info,
-    handle_initialize, handle_migrate_v1, handle_migrate_v2, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_initialize, handle_migrate_v3, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
     handle_execute_config, handle_cancel_config,
 };
@@ -57,7 +57,7 @@ enum Commands {
         min_bridge_amount: u64,
         #[arg(long, default_value = "0")]
         mint_rate_limit: u64,
-        #[arg(long, default_value = "0")]
+        #[arg(long, default_value_t = solana_bridge_program::constants::SLOTS_PER_DAY)]
         mint_rate_period_slots: u64,
         #[arg(long)]
         per_tx_cap_mint: u64,
@@ -132,8 +132,6 @@ enum Commands {
         recipient: String,
     },
     RevokeConfigVote,
-    MigrateV1,
-    MigrateV2,
     ReplaceBridgeAuthority {
         #[arg(long)]
         bridge_authority: String,
@@ -149,6 +147,7 @@ enum Commands {
         #[arg(long)]
         order_id: u64,
     },
+    MigrateV3,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -347,8 +346,6 @@ fn main() -> Result<()> {
             )?
         }
         Commands::CancelConfig => handle_cancel_config(&program)?,
-        Commands::MigrateV1 => handle_migrate_v1(&program)?,
-        Commands::MigrateV2 => handle_migrate_v2(&program)?,
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
@@ -364,6 +361,7 @@ fn main() -> Result<()> {
             handle_bridge(&program, amount, addr)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
+        Commands::MigrateV3 => handle_migrate_v3(&program)?,
     }
 
     Ok(())

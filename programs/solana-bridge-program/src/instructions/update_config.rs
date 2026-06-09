@@ -222,6 +222,9 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
     if let Some(authority) = params.bridge_authority {
         require!(authority != Pubkey::default(), BridgeError::InvalidPubkey);
     }
+    if let Some(min_bridge_amount) = params.min_bridge_amount {
+        require!(min_bridge_amount > 0, BridgeError::InvalidParam);
+    }
     if let Some(replace) = &params.replace_admin {
         require!(replace.new_pubkey != Pubkey::default(), BridgeError::InvalidPubkey);
     }

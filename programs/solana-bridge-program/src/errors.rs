@@ -62,4 +62,8 @@ pub enum BridgeError {
     ConfigAlreadyPending,
     #[msg("Timelock exceeds the maximum allowed")]
     TimelockExceedsMax,
+    #[msg("Order page account has an invalid layout or discriminator")]
+    InvalidOrderPage,
+    #[msg("page_hint must equal the page where this order lands (or one page behind)")]
+    InvalidPageHint,
 }

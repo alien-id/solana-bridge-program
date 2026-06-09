@@ -22,6 +22,25 @@ import {
 } from "@solana/spl-token";
 import { assert, expect } from "chai";
 import {
+  bridgePageAccounts,
+  findOrderPagePda,
+  pageIndexForOrderId,
+  offsetForOrderId,
+  orderIdFor,
+  decodeOrderEntry,
+  hasValidPageHeader,
+  readPageCount,
+  PAGE_DISCRIMINATOR,
+  PAGE_LEN,
+  PAGE_CAPACITY,
+  HEADER_LEN,
+  ENTRY_LEN,
+  ENTRY_VERSION,
+  ENTRY_VERSION_OFF,
+  ENTRY_AMOUNT_OFF,
+  ENTRY_ALIEN_OFF,
+} from "../sdk/orders";
+import {
   deriveCredentialPda,
   deriveSchemaPda,
   deriveEventAuthorityAddress,
@@ -38,7 +57,6 @@ import { createHash } from "crypto";
 
 const BRIDGE_CONFIG_SEED = Buffer.from("bridge_config");
 const MINT_AUTHORITY_SEED = Buffer.from("mint_authority");
-const ORDER_SEED = Buffer.from("order");
 const VOUCHER_SEED = Buffer.from("voucher");
 
 const ALIEN_ID_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
@@ -617,9 +635,9 @@ describe("solana-bridge-program", () => {
         "min_bridge_amount initialized correctly"
       );
       assert.equal(
-        config.nextOrderId.toString(),
+        config.totalOrders.toString(),
         "0",
-        "next_order_id starts at 0"
+        "total_orders starts at 0"
       );
       assert.equal(
         config.totalBurned.toString(),
@@ -1677,10 +1695,10 @@ describe("solana-bridge-program", () => {
       assert.equal(config.mintRate.limit.toString(), PER_TX_CAP.toString());
     });
 
-    it("migrate_v2 on an already-current account fails with AlreadyMigrated", async () => {
+    it("migrate_v3 on an already-current account fails with AlreadyMigrated", async () => {
       try {
         await program.methods
-          .migrateV2()
+          .migrateV3()
           .accountsPartial({
             deployer: deployer.publicKey,
             bridgeConfig: bridgeConfigPda,
@@ -1796,18 +1814,47 @@ describe("solana-bridge-program", () => {
     });
   });
 
-  function orderIdToBytes(orderId: BN): Buffer {
-    const buf = Buffer.alloc(8);
-    buf.writeBigUInt64LE(BigInt(orderId.toString()));
-    return buf;
+  // ---- paged-order helpers (v4 model: current_page cursor; positioning
+  // decoupled from total_orders) ----
+
+  async function getBridgePageAccounts() {
+    const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+    return bridgePageAccounts(program.programId, BigInt(config.currentPage.toString()));
   }
 
-  function findOrderPda(orderId: BN): PublicKey {
-    const [pda] = PublicKey.findProgramAddressSync(
-      [ORDER_SEED, orderIdToBytes(orderId)],
-      program.programId
+  // page_hint = bridge_config.current_page: the active page cursor the program validates against.
+  async function getPageHint(): Promise<BN> {
+    const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+    return new BN(config.currentPage.toString());
+  }
+
+  // Accounts for every bridge() call. Pass alongside `await getPageHint()` as the 3rd method arg.
+  async function bridgeAccounts(user: PublicKey) {
+    const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+    const pages = bridgePageAccounts(program.programId, BigInt(config.currentPage.toString()));
+    return {
+      user,
+      walnMint,
+      orderPageLo: pages.orderPageLo,
+      orderPageHi: pages.orderPageHi,
+      tokenProgram: TOKEN_2022_PROGRAM_ID,
+    };
+  }
+
+  // Total orders IS the order count — no page-header fetch needed.
+  async function getOrderCount(): Promise<bigint> {
+    const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+    return BigInt(config.totalOrders.toString());
+  }
+
+  async function fetchOrderEntry(orderId: bigint) {
+    const page = pageIndexForOrderId(orderId);
+    const off = offsetForOrderId(orderId);
+    const info = await connection.getAccountInfo(
+      findOrderPagePda(program.programId, page)
     );
-    return pda;
+    if (!info) throw new Error(`order page ${page} not found for order ${orderId}`);
+    return decodeOrderEntry(info.data, off);
   }
 
   async function getActiveAuthority(): Promise<Keypair> {
@@ -1857,12 +1904,8 @@ describe("solana-bridge-program", () => {
 
       try {
         await program.methods
-          .bridge(BRIDGE_AMOUNT, alienAddress)
-          .accountsPartial({
-            user: bridgeUser.publicKey,
-            walnMint,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
+          .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1899,18 +1942,18 @@ describe("solana-bridge-program", () => {
         "confirmed",
         TOKEN_2022_PROGRAM_ID
       );
-      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      const orderPda = findOrderPda(config.nextOrderId);
+      const pages = await getBridgePageAccounts();
 
       try {
         await program.methods
-          .bridge(new BN(0), alienAddress)
+          .bridge(new BN(0), alienAddress, new BN(pages.pageHint.toString()))
           .accountsStrict({
             user: zeroBalUser.publicKey,
             bridgeConfig: bridgeConfigPda,
             walnMint,
             userTokenAccount: zeroBalAta,
-            order: orderPda,
+            orderPageLo: pages.orderPageLo,
+            orderPageHi: pages.orderPageHi,
             tokenProgram: TOKEN_2022_PROGRAM_ID,
             systemProgram: SystemProgram.programId,
           })
@@ -1931,12 +1974,8 @@ describe("solana-bridge-program", () => {
       }
       try {
         await program.methods
-          .bridge(tooSmall, alienAddress)
-          .accountsPartial({
-            user: bridgeUser.publicKey,
-            walnMint,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
+          .bridge(tooSmall, alienAddress, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1948,12 +1987,8 @@ describe("solana-bridge-program", () => {
     it("fails with all-zero alien_address (InvalidPubkey)", async () => {
       try {
         await program.methods
-          .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16, 0)))
-          .accountsPartial({
-            user: bridgeUser.publicKey,
-            walnMint,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-          })
+          .bridge(BRIDGE_AMOUNT, Array.from(Buffer.alloc(16, 0)), await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
           .signers([bridgeUser])
           .rpc();
         assert.fail("should have thrown");
@@ -1976,8 +2011,7 @@ describe("solana-bridge-program", () => {
       const configBefore = await program.account.bridgeConfig.fetch(
         bridgeConfigPda
       );
-      const currentOrderId = configBefore.nextOrderId;
-      const orderPda = findOrderPda(currentOrderId);
+      const currentOrderId = await getOrderCount();
       const mintInfoBefore = await getMint(
         connection,
         walnMint,
@@ -1986,12 +2020,8 @@ describe("solana-bridge-program", () => {
       );
 
       const sig = await program.methods
-        .bridge(new BN(0), alienAddress)
-        .accountsPartial({
-          user: bridgeUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
+        .bridge(new BN(0), alienAddress, await getPageHint())
+        .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
@@ -2006,11 +2036,11 @@ describe("solana-bridge-program", () => {
       ).amount;
       assert.equal(userBalAfter.toString(), "0", "entire balance burned");
 
-      const order = await program.account.bridgeOrder.fetch(orderPda);
+      const entry = await fetchOrderEntry(currentOrderId);
       assert.equal(
-        order.amount.toString(),
+        entry.amount.toString(),
         userBalBefore.toString(),
-        "order.amount equals full balance"
+        "order entry amount equals full balance"
       );
 
       const mintInfoAfter = await getMint(
@@ -2044,12 +2074,11 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("atomically burns tokens, creates BridgeOrder PDA, increments total_burned and reduces on-chain supply", async () => {
+    it("atomically burns tokens, appends an order entry, increments total_burned and reduces on-chain supply", async () => {
       const configBefore = await program.account.bridgeConfig.fetch(
         bridgeConfigPda
       );
-      const currentOrderId = configBefore.nextOrderId;
-      const orderPda = findOrderPda(currentOrderId);
+      const currentOrderId = await getOrderCount();
 
       const userBalBefore = (
         await getAccount(
@@ -2067,12 +2096,8 @@ describe("solana-bridge-program", () => {
       );
 
       const sig = await program.methods
-        .bridge(BRIDGE_AMOUNT, alienAddress)
-        .accountsPartial({
-          user: bridgeUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
+        .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+        .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
@@ -2082,30 +2107,21 @@ describe("solana-bridge-program", () => {
       );
 
       assert.equal(
-        configAfter.nextOrderId.toString(),
-        currentOrderId.addn(1).toString(),
-        "next_order_id incremented by 1"
+        (await getOrderCount()).toString(),
+        (currentOrderId + 1n).toString(),
+        "order count incremented by 1"
       );
 
-      const order = await program.account.bridgeOrder.fetch(orderPda);
+      const entry = await fetchOrderEntry(currentOrderId);
       assert.equal(
-        order.id.toString(),
-        currentOrderId.toString(),
-        "order.id correct"
-      );
-      assert.isTrue(
-        order.sender.equals(bridgeUser.publicKey),
-        "order.sender correct"
-      );
-      assert.equal(
-        order.amount.toString(),
+        entry.amount.toString(),
         BRIDGE_AMOUNT.toString(),
-        "order.amount correct"
+        "order entry amount correct"
       );
       assert.deepEqual(
-        Array.from(order.alienAddress),
+        Array.from(entry.alienAddress),
         alienAddress,
-        "order.alienAddress correct"
+        "order entry alienAddress correct"
       );
 
       const userBalAfter = (
@@ -2147,76 +2163,735 @@ describe("solana-bridge-program", () => {
       );
     });
 
-    it("Order PDA persists after bridge (never closed)", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(
-        bridgeConfigPda
+    it("Order page persists after bridge (never closed)", async () => {
+      const currentOrderId = await getOrderCount();
+      const orderPagePda = findOrderPagePda(
+        program.programId,
+        pageIndexForOrderId(currentOrderId)
       );
-      const currentOrderId = configBefore.nextOrderId;
-      const orderPda = findOrderPda(currentOrderId);
 
       const sig = await program.methods
-        .bridge(BRIDGE_AMOUNT, alienAddress)
-        .accountsPartial({
-          user: bridgeUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
+        .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+        .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig, "confirmed");
 
-      const accountInfo = await connection.getAccountInfo(orderPda);
+      const accountInfo = await connection.getAccountInfo(orderPagePda);
       assert.isNotNull(
         accountInfo,
-        "Order PDA must persist indefinitely after bridge"
+        "Order page PDA must persist indefinitely after bridge"
       );
     });
 
-    it("multiple bridge calls each create distinct Order PDAs and increment next_order_id", async () => {
-      const configBefore = await program.account.bridgeConfig.fetch(
-        bridgeConfigPda
-      );
-      const idBefore = configBefore.nextOrderId;
+    it("multiple bridge calls each append a distinct order entry and increment the order count", async () => {
+      const idBefore = await getOrderCount();
 
       const sig1 = await program.methods
-        .bridge(BRIDGE_AMOUNT, alienAddress)
-        .accountsPartial({
-          user: bridgeUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
+        .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+        .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig1, "confirmed");
 
       const sig2 = await program.methods
-        .bridge(BRIDGE_AMOUNT, alienAddress)
-        .accountsPartial({
-          user: bridgeUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
+        .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+        .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
         .signers([bridgeUser])
         .rpc();
       await connection.confirmTransaction(sig2, "confirmed");
 
-      const configAfter = await program.account.bridgeConfig.fetch(
-        bridgeConfigPda
-      );
       assert.equal(
-        configAfter.nextOrderId.toString(),
-        idBefore.addn(2).toString(),
-        "next_order_id incremented by 2"
+        (await getOrderCount()).toString(),
+        (idBefore + 2n).toString(),
+        "order count incremented by 2"
       );
 
-      const order1 = await program.account.bridgeOrder.fetch(
-        findOrderPda(idBefore)
+      const entry1 = await fetchOrderEntry(idBefore);
+      const entry2 = await fetchOrderEntry(idBefore + 1n);
+      assert.equal(
+        entry1.amount.toString(),
+        BRIDGE_AMOUNT.toString(),
+        "first order entry amount correct"
       );
-      const order2 = await program.account.bridgeOrder.fetch(
-        findOrderPda(idBefore.addn(1))
+      assert.equal(
+        entry2.amount.toString(),
+        BRIDGE_AMOUNT.toString(),
+        "second order entry amount correct"
       );
-      assert.equal(order1.id.toString(), idBefore.toString());
-      assert.equal(order2.id.toString(), idBefore.addn(1).toString());
+    });
+
+    // ---- page model invariants ----
+
+    describe("page structure", () => {
+      it("page account has correct owner, size, and discriminator", async () => {
+        const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+        const pageIndex = BigInt(config.totalOrders.toString()) / BigInt(PAGE_CAPACITY);
+        const pagePda = findOrderPagePda(program.programId, pageIndex);
+        const info = await connection.getAccountInfo(pagePda, "confirmed");
+
+        assert.isNotNull(info, "page account must exist after bridging");
+        assert.equal(info!.data.length, PAGE_LEN, "page length must equal PAGE_LEN");
+        assert.isTrue(
+          info!.owner.equals(program.programId),
+          "page must be owned by the bridge program"
+        );
+        assert.isTrue(
+          Buffer.from(info!.data.subarray(0, 8)).equals(Buffer.from(PAGE_DISCRIMINATOR)),
+          "first 8 bytes must equal 'ORDRPAGE' discriminator"
+        );
+        assert.isTrue(hasValidPageHeader(info!.data), "hasValidPageHeader must return true");
+      });
+
+      it("header count increments by 1 after each bridge", async () => {
+        const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+        const pageIndex = BigInt(config.totalOrders.toString()) / BigInt(PAGE_CAPACITY);
+        const pagePda = findOrderPagePda(program.programId, pageIndex);
+
+        const infoBefore = await connection.getAccountInfo(pagePda, "confirmed");
+        const countBefore = readPageCount(infoBefore!.data);
+
+        await program.methods
+          .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        const infoAfter = await connection.getAccountInfo(pagePda, "confirmed");
+        const countAfter = readPageCount(infoAfter!.data);
+
+        assert.equal(countAfter, countBefore + 1, "page count must increment by 1");
+      });
+    });
+
+    describe("SDK ↔ program byte parity", () => {
+      it("decodes exact bytes at known offsets for a specific amount and alien", async () => {
+        const KNOWN_AMOUNT = new BN(777_777);
+        const KNOWN_ALIEN = Array.from(
+          Buffer.from("deadbeefcafebabe0102030405060708", "hex")
+        );
+
+        const orderId = await getOrderCount();
+
+        await program.methods
+          .bridge(KNOWN_AMOUNT, KNOWN_ALIEN, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        const entry = await fetchOrderEntry(orderId);
+        assert.equal(entry.version, ENTRY_VERSION, "version field");
+        assert.equal(entry.amount.toString(), KNOWN_AMOUNT.toString(), "amount field");
+        assert.deepEqual(Array.from(entry.alienAddress), KNOWN_ALIEN, "alienAddress field");
+
+        // also verify raw byte layout matches the hand-rolled schema
+        const pageIndex = pageIndexForOrderId(orderId);
+        const offset = Number(offsetForOrderId(orderId));
+        const info = await connection.getAccountInfo(
+          findOrderPagePda(program.programId, pageIndex),
+          "confirmed"
+        );
+        const start = HEADER_LEN + offset * ENTRY_LEN;
+        const buf = Buffer.from(info!.data);
+
+        assert.equal(
+          buf.readUInt8(start + ENTRY_VERSION_OFF),
+          ENTRY_VERSION,
+          "raw version bytes (u8 at offset 0)"
+        );
+        assert.equal(
+          buf.readBigUInt64LE(start + ENTRY_AMOUNT_OFF).toString(),
+          KNOWN_AMOUNT.toString(),
+          "raw amount bytes (u64 LE at offset 1)"
+        );
+        assert.deepEqual(
+          Array.from(buf.subarray(start + ENTRY_ALIEN_OFF, start + ENTRY_ALIEN_OFF + 16)),
+          KNOWN_ALIEN,
+          "raw alien bytes (16 bytes at offset 9)"
+        );
+      });
+
+      it("distinct entries at consecutive offsets decode independently (catches off-by-one)", async () => {
+        const amounts = [new BN(111_111), new BN(222_222), new BN(333_333)];
+        const aliens = [
+          Array.from(Buffer.from("aaaabbbbccccdddd1111222233334444", "hex")),
+          Array.from(Buffer.from("11112222333344445555666677778888", "hex")),
+          Array.from(Buffer.from("ffeeddccbbaa99887766554433221100", "hex")),
+        ];
+
+        const baseId = await getOrderCount();
+
+        for (let i = 0; i < 3; i++) {
+          await program.methods
+            .bridge(amounts[i], aliens[i], await getPageHint())
+            .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+        }
+
+        for (let i = 0; i < 3; i++) {
+          const entry = await fetchOrderEntry(baseId + BigInt(i));
+          assert.equal(
+            entry.amount.toString(),
+            amounts[i].toString(),
+            `entry at offset ${Number(baseId) + i} amount`
+          );
+          assert.deepEqual(
+            Array.from(entry.alienAddress),
+            aliens[i],
+            `entry at offset ${Number(baseId) + i} alienAddress`
+          );
+        }
+      });
+    });
+
+    describe("BridgeOrderCreated event", () => {
+      it("event carries correct order_id, page_index, offset, sender, amount, alien_address", async () => {
+        const AMOUNT = new BN(444_444);
+        const ALIEN = Array.from(
+          Buffer.from("cafecafecafecafe0000000000000001", "hex")
+        );
+
+        const expectedOrderId = await getOrderCount();
+        const expectedPageIndex = pageIndexForOrderId(expectedOrderId);
+        const expectedOffset = Number(offsetForOrderId(expectedOrderId));
+
+        const sig = await program.methods
+          .bridge(AMOUNT, ALIEN, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        // Use Anchor's EventParser (parseLogs) to decode events from confirmed tx logs.
+        // Retry getTransaction: local validators often lag 1-2 slots between
+        // confirmation and RPC index availability.
+        let tx = null;
+        for (let attempt = 0; attempt < 10 && !tx; attempt++) {
+          tx = await connection.getTransaction(sig, {
+            commitment: "confirmed",
+            maxSupportedTransactionVersion: 0,
+          });
+          if (!tx) await new Promise((r) => setTimeout(r, 500));
+        }
+        const logs = tx?.meta?.logMessages ?? [];
+        // Anchor workspace camelizes IDL names, so the decoded event name is "bridgeOrderCreated"
+        let capturedEvent: any = null;
+        for (const log of logs) {
+          if (!log.startsWith("Program data: ")) continue;
+          const decoded = program.coder.events.decode(log.slice("Program data: ".length));
+          if (decoded?.name === "bridgeOrderCreated") {
+            capturedEvent = decoded.data;
+            break;
+          }
+        }
+
+        assert.isNotNull(capturedEvent, "BridgeOrderCreated event must appear in tx logs");
+        assert.equal(
+          capturedEvent.orderId.toString(),
+          expectedOrderId.toString(),
+          "event.orderId"
+        );
+        assert.equal(
+          capturedEvent.pageIndex.toString(),
+          expectedPageIndex.toString(),
+          "event.pageIndex"
+        );
+        assert.equal(capturedEvent.offset, expectedOffset, "event.offset");
+        assert.equal(capturedEvent.amount.toString(), AMOUNT.toString(), "event.amount");
+        assert.isTrue(
+          capturedEvent.sender.equals(bridgeUser.publicKey),
+          "event.sender"
+        );
+        assert.isTrue(
+          Buffer.from(capturedEvent.alienAddress).equals(Buffer.from(ALIEN)),
+          "event.alienAddress"
+        );
+      });
+    });
+
+    describe("atomicity", () => {
+      it("burn failure reverts order page write — count and page_index unchanged", async () => {
+        const countBefore = await getOrderCount();
+        const pageIndexBefore = countBefore / BigInt(PAGE_CAPACITY);
+
+        const balance = (
+          await getAccount(connection, bridgeUserAta, "confirmed", TOKEN_2022_PROGRAM_ID)
+        ).amount;
+        const overBalance = new BN(balance.toString()).addn(1_000_000);
+
+        try {
+          await program.methods
+            .bridge(overBalance, alienAddress, await getPageHint())
+            .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+          assert.fail("should have thrown");
+        } catch (e: any) {
+          assert.ok(e, "expected failure for over-balance burn");
+        }
+
+        const countAfter = await getOrderCount();
+        const configAfter = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+
+        assert.equal(
+          countAfter.toString(),
+          countBefore.toString(),
+          "order count must not change after failed bridge"
+        );
+        assert.equal(
+          (await getOrderCount()).toString(),
+          countBefore.toString(),
+          "total_orders must not change after failed bridge"
+        );
+        assert.equal(
+          (await getOrderCount() / BigInt(PAGE_CAPACITY)).toString(),
+          pageIndexBefore.toString(),
+          "page index must not change after failed bridge"
+        );
+      });
+    });
+
+    describe("boundary amounts", () => {
+      it("amount == min_bridge_amount succeeds and writes correct entry", async () => {
+        const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+        const exactMin = config.minBridgeAmount;
+
+        const countBefore = await getOrderCount();
+
+        await program.methods
+          .bridge(exactMin, alienAddress, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        const countAfter = await getOrderCount();
+        assert.equal(
+          countAfter.toString(),
+          (countBefore + 1n).toString(),
+          "exact-min bridge must create an entry"
+        );
+
+        const entry = await fetchOrderEntry(countBefore);
+        assert.equal(
+          entry.amount.toString(),
+          exactMin.toString(),
+          "entry.amount equals min_bridge_amount"
+        );
+      });
+    });
+
+    describe("account validation", () => {
+      it("wrong orderPageLo PDA is rejected (ConstraintSeeds)", async () => {
+        const pages = await getBridgePageAccounts();
+        const wrongLoPda = findOrderPagePda(program.programId, pages.pageHint + 5n);
+
+        try {
+          await program.methods
+            .bridge(BRIDGE_AMOUNT, alienAddress, new BN(pages.pageHint.toString()))
+            .accountsStrict({
+              user: bridgeUser.publicKey,
+              bridgeConfig: bridgeConfigPda,
+              walnMint,
+              userTokenAccount: bridgeUserAta,
+              orderPageLo: wrongLoPda,
+              orderPageHi: pages.orderPageHi,
+              tokenProgram: TOKEN_2022_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+            })
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+          assert.fail("should have rejected wrong orderPageLo");
+        } catch (e: any) {
+          const msg = JSON.stringify(e);
+          expect(msg).to.match(/ConstraintSeeds|2006|seeds constraint/i);
+        }
+      });
+
+      it("wrong orderPageHi PDA is rejected (ConstraintSeeds)", async () => {
+        const pages = await getBridgePageAccounts();
+        const wrongHiPda = findOrderPagePda(program.programId, pages.pageHint + 5n);
+
+        try {
+          await program.methods
+            .bridge(BRIDGE_AMOUNT, alienAddress, new BN(pages.pageHint.toString()))
+            .accountsStrict({
+              user: bridgeUser.publicKey,
+              bridgeConfig: bridgeConfigPda,
+              walnMint,
+              userTokenAccount: bridgeUserAta,
+              orderPageLo: pages.orderPageLo,
+              orderPageHi: wrongHiPda,
+              tokenProgram: TOKEN_2022_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+            })
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+          assert.fail("should have rejected wrong orderPageHi");
+        } catch (e: any) {
+          const msg = JSON.stringify(e);
+          expect(msg).to.match(/ConstraintSeeds|2006|seeds constraint/i);
+        }
+      });
+
+      it("wrong waln_mint address is rejected", async () => {
+        const fakeMint = Keypair.generate().publicKey;
+        const pages = await getBridgePageAccounts();
+
+        try {
+          await program.methods
+            .bridge(BRIDGE_AMOUNT, alienAddress, new BN(pages.pageHint.toString()))
+            .accountsStrict({
+              user: bridgeUser.publicKey,
+              bridgeConfig: bridgeConfigPda,
+              walnMint: fakeMint,
+              userTokenAccount: bridgeUserAta,
+              orderPageLo: pages.orderPageLo,
+              orderPageHi: pages.orderPageHi,
+              tokenProgram: TOKEN_2022_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+            })
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+          assert.fail("should have rejected wrong mint");
+        } catch (e: any) {
+          assert.ok(e, "expected error for wrong mint address");
+        }
+      });
+    });
+
+    // ---- page rollover (slow — only runs when RUN_ROLLOVER=1) ----
+
+    describe("page rollover", function () {
+      this.timeout(600_000);
+
+      before(function () {
+        if (!process.env.RUN_ROLLOVER) this.skip();
+      });
+
+      it("fills page 0 to capacity then rolls over to page 1", async () => {
+        const countBefore = await getOrderCount();
+        const remaining = BigInt(PAGE_CAPACITY) - countBefore;
+
+        assert.isTrue(remaining > 0n, `page 0 already full at count ${countBefore}`);
+
+        // fill page 0 to the last slot, using the minimum amount to conserve tokens
+        const FILL_AMOUNT = new BN(1_000);
+        await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+        for (let i = 0n; i < remaining; i++) {
+          await program.methods
+            .bridge(FILL_AMOUNT, alienAddress, await getPageHint())
+            .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+
+          // top up periodically so bridgeUser never runs dry
+          if (i % 200n === 199n) {
+            await mintViaRedeemVoucher(
+              bridgeUser,
+              bridgeUser.publicKey,
+              bridgeUserAta,
+              MINT_TO_USER
+            );
+          }
+        }
+
+        const countAtCap = await getOrderCount();
+        assert.equal(
+          countAtCap.toString(),
+          BigInt(PAGE_CAPACITY).toString(),
+          "order count must equal PAGE_CAPACITY before rollover"
+        );
+
+        const page0Info = await connection.getAccountInfo(
+          findOrderPagePda(program.programId, 0n),
+          "confirmed"
+        );
+        assert.equal(
+          readPageCount(page0Info!.data),
+          PAGE_CAPACITY,
+          "page 0 header count must equal PAGE_CAPACITY"
+        );
+
+        const countAtCapPage = countAtCap / BigInt(PAGE_CAPACITY);
+        assert.equal(
+          countAtCapPage.toString(),
+          "1",
+          "next order would land on page 1 (rollover pending)"
+        );
+
+        // rollover bridge: writes entry 0 of page 1
+        await mintViaRedeemVoucher(
+          bridgeUser,
+          bridgeUser.publicKey,
+          bridgeUserAta,
+          MINT_TO_USER
+        );
+
+        const ROLLOVER_AMOUNT = new BN(999_001);
+        const ROLLOVER_ALIEN = Array.from(Buffer.from("0102030405060708090a0b0c0d0e0f10", "hex"));
+
+        await program.methods
+          .bridge(ROLLOVER_AMOUNT, ROLLOVER_ALIEN, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        const countAfter = await getOrderCount();
+        const pageAfter = countAfter / BigInt(PAGE_CAPACITY);
+        assert.equal(
+          pageAfter.toString(),
+          "1",
+          "orders now land on page 1 after rollover"
+        );
+        assert.equal(
+          countAfter.toString(),
+          (BigInt(PAGE_CAPACITY) + 1n).toString(),
+          "order count after rollover == PAGE_CAPACITY + 1"
+        );
+
+        // page 1 exists with count == 1
+        const page1Info = await connection.getAccountInfo(
+          findOrderPagePda(program.programId, 1n),
+          "confirmed"
+        );
+        assert.isNotNull(page1Info, "page 1 must be created on rollover");
+        assert.equal(page1Info!.data.length, PAGE_LEN, "page 1 length");
+        assert.isTrue(
+          Buffer.from(page1Info!.data.subarray(0, 8)).equals(Buffer.from(PAGE_DISCRIMINATOR)),
+          "page 1 discriminator"
+        );
+        assert.equal(readPageCount(page1Info!.data), 1, "page 1 count == 1");
+
+        // order id at rollover boundary: PAGE_CAPACITY (== page 1, offset 0)
+        const rolloverEntry = await fetchOrderEntry(BigInt(PAGE_CAPACITY));
+        assert.equal(
+          rolloverEntry.amount.toString(),
+          ROLLOVER_AMOUNT.toString(),
+          "rollover entry amount"
+        );
+        assert.deepEqual(
+          Array.from(rolloverEntry.alienAddress),
+          ROLLOVER_ALIEN,
+          "rollover entry alienAddress"
+        );
+      });
+
+      it("3 concurrent transactions crossing the page boundary all succeed (2 in current page, 1 rollover into next)", async () => {
+        // Start the page at PAGE_CAPACITY - 2 (391 entries), then submit three
+        // bridge transactions concurrently with identical page accounts.
+        //
+        // Because all three write to bridge_config and order_page_current, the
+        // validator serialises them.  In ANY serialisation order the outcome is:
+        //   · first two executed  → normal appends at slots 391 and 392
+        //   · third executed      → count == PAGE_CAPACITY (393) → rollover
+        //
+        // This works because current_page_index stays at N until the rollover tx
+        // runs, so the PDA seed constraints pass for all three regardless of order.
+        //
+        // With the total_orders model, all 3 txs can use the SAME page_hint and accounts.
+        // Regardless of serialisation order, the atomic counter assigns them unique offsets:
+        //   tx[0], tx[1] → page N slots 391 and 392 (normal)
+        //   tx[2]        → page N+1 slot 0 (new page created lazily)
+        const totalOrdersBefore = await getOrderCount();
+        const currentIndex = totalOrdersBefore / BigInt(PAGE_CAPACITY);
+        const pagePda = findOrderPagePda(program.programId, currentIndex);
+        const pageInfo = await connection.getAccountInfo(pagePda, "confirmed");
+        const countNow = pageInfo ? readPageCount(pageInfo.data) : 0;
+
+        const TARGET = PAGE_CAPACITY - 2; // 391 — leaves exactly 2 normal slots + rollover
+        assert.isTrue(
+          countNow <= TARGET,
+          `page count (${countNow}) is already past PAGE_CAPACITY-2 (${TARGET})`
+        );
+
+        // Fill to TARGET using the minimum bridge amount to conserve tokens.
+        // 10 M minted ÷ 1 000 = 10 000 capacity — far more than the ~390 fills needed.
+        await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+        const FILL_AMOUNT = new BN(1_000);
+        const fillLoPda = findOrderPagePda(program.programId, currentIndex);
+        const fillHiPda = findOrderPagePda(program.programId, currentIndex + 1n);
+        for (let i = countNow; i < TARGET; i++) {
+          await program.methods
+            .bridge(FILL_AMOUNT, alienAddress, new BN(currentIndex.toString()))
+            .accountsStrict({
+              user: bridgeUser.publicKey,
+              bridgeConfig: bridgeConfigPda,
+              walnMint,
+              userTokenAccount: bridgeUserAta,
+              orderPageLo: fillLoPda,
+              orderPageHi: fillHiPda,
+              tokenProgram: TOKEN_2022_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+            })
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+        }
+
+        // Ensure enough balance for 3 × BRIDGE_AMOUNT
+        await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+
+        const orderCountBefore = await getOrderCount();
+
+        // All three transactions are built NOW with the same page_hint and accounts.
+        // Use distinct alien addresses so each tx has a unique hash.
+        const results = await Promise.allSettled(
+          [
+            Array.from(Buffer.from("AAAAAAAAAAAAAAAA")),
+            Array.from(Buffer.from("BBBBBBBBBBBBBBBB")),
+            Array.from(Buffer.from("CCCCCCCCCCCCCCCC")),
+          ].map((alien) =>
+            program.methods
+              .bridge(BRIDGE_AMOUNT, alien, new BN(currentIndex.toString()))
+              .accountsStrict({
+                user: bridgeUser.publicKey,
+                bridgeConfig: bridgeConfigPda,
+                walnMint,
+                userTokenAccount: bridgeUserAta,
+                orderPageLo: fillLoPda,
+                orderPageHi: fillHiPda,
+                tokenProgram: TOKEN_2022_PROGRAM_ID,
+                systemProgram: SystemProgram.programId,
+              })
+              .signers([bridgeUser])
+              .rpc(CONFIRMED_TX_OPTS)
+          )
+        );
+
+        for (const [i, r] of results.entries()) {
+          assert.equal(
+            r.status,
+            "fulfilled",
+            `tx ${i} must succeed — ${r.status === "rejected" ? (r as PromiseRejectedResult).reason?.message : ""}`
+          );
+        }
+
+        // Order count increases by exactly 3
+        const orderCountAfter = await getOrderCount();
+        assert.equal(
+          orderCountAfter.toString(),
+          (orderCountBefore + 3n).toString(),
+          "order count must increase by exactly 3"
+        );
+
+        // Rollover happened: next order lands on page N+1
+        const pageIndexAfter = orderCountAfter / BigInt(PAGE_CAPACITY);
+        assert.equal(
+          pageIndexAfter.toString(),
+          (currentIndex + 1n).toString(),
+          "orders now land on page N+1 after rollover"
+        );
+
+        // Page N is full
+        const pageNInfo = await connection.getAccountInfo(fillLoPda, "confirmed");
+        assert.equal(
+          readPageCount(pageNInfo!.data),
+          PAGE_CAPACITY,
+          "page N must be at capacity"
+        );
+
+        // Page N+1 was created and holds exactly 1 entry (the rollover tx)
+        const pageN1Info = await connection.getAccountInfo(fillHiPda, "confirmed");
+        assert.isNotNull(pageN1Info, "page N+1 must exist after rollover");
+        assert.equal(
+          readPageCount(pageN1Info!.data),
+          1,
+          "page N+1 must contain exactly 1 entry"
+        );
+      });
+
+      it("pre-funding next page PDA does NOT brick rollover (create-or-init neutralises the DoS)", async () => {
+        const totalOrders = await getOrderCount();
+        const currentIndex = totalOrders / BigInt(PAGE_CAPACITY);
+
+        // Attacker grief: pre-fund page (currentIndex + 1) with lamports but no data.
+        // A bare create_account would now reject this address; create-or-init must
+        // top-up + allocate + assign instead and let the rollover proceed.
+        const nextPagePda = findOrderPagePda(program.programId, currentIndex + 1n);
+        const griefLamports = await connection.getMinimumBalanceForRentExemption(0);
+        const fundTx = new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: bridgeUser.publicKey,
+            toPubkey: nextPagePda,
+            lamports: griefLamports,
+          })
+        );
+        const { blockhash } = await connection.getLatestBlockhash();
+        fundTx.recentBlockhash = blockhash;
+        fundTx.feePayer = bridgeUser.publicKey;
+        await sendAndConfirmTransaction(connection, fundTx, [bridgeUser], CONFIRMED_TX_OPTS);
+
+        // sanity: the PDA holds lamports but is still empty (system-owned, no data)
+        const preInfo = await connection.getAccountInfo(nextPagePda, "confirmed");
+        assert.isNotNull(preInfo, "griefed PDA must hold lamports");
+        assert.equal(preInfo!.data.length, 0, "griefed PDA must have no allocated data yet");
+
+        // Fill the current page to capacity so the next bridge triggers rollover
+        const currentCount = readPageCount(
+          (await connection.getAccountInfo(
+            findOrderPagePda(program.programId, currentIndex),
+            "confirmed"
+          ))!.data
+        );
+        const remaining = PAGE_CAPACITY - currentCount;
+
+        const bugLoPda = findOrderPagePda(program.programId, currentIndex);
+        const bugHiPda = findOrderPagePda(program.programId, currentIndex + 1n);
+
+        // small fill amount + generous minting so bridgeUser never runs dry
+        const FILL_AMOUNT = new BN(1_000);
+        await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+        for (let i = 0; i < remaining; i++) {
+          if (i % 200 === 199) {
+            await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+          }
+          await program.methods
+            .bridge(FILL_AMOUNT, alienAddress, new BN(currentIndex.toString()))
+            .accountsStrict({
+              user: bridgeUser.publicKey,
+              bridgeConfig: bridgeConfigPda,
+              walnMint,
+              userTokenAccount: bridgeUserAta,
+              orderPageLo: bugLoPda,
+              orderPageHi: bugHiPda,
+              tokenProgram: TOKEN_2022_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+            })
+            .signers([bridgeUser])
+            .rpc(CONFIRMED_TX_OPTS);
+        }
+
+        await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
+
+        // This bridge triggers rollover into the pre-funded PDA — must SUCCEED now.
+        await program.methods
+          .bridge(BRIDGE_AMOUNT, alienAddress, new BN(currentIndex.toString()))
+          .accountsStrict({
+            user: bridgeUser.publicKey,
+            bridgeConfig: bridgeConfigPda,
+            walnMint,
+            userTokenAccount: bridgeUserAta,
+            orderPageLo: bugLoPda,
+            orderPageHi: bugHiPda,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+            systemProgram: SystemProgram.programId,
+          })
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        // The previously-griefed PDA is now a proper, program-owned order page.
+        const postInfo = await connection.getAccountInfo(nextPagePda, "confirmed");
+        assert.isNotNull(postInfo, "page must exist after rollover");
+        assert.equal(postInfo!.data.length, PAGE_LEN, "page allocated to PAGE_LEN");
+        assert.isTrue(
+          postInfo!.owner.equals(program.programId),
+          "page reassigned to the bridge program"
+        );
+        assert.isTrue(
+          Buffer.from(postInfo!.data.subarray(0, 8)).equals(Buffer.from(PAGE_DISCRIMINATOR)),
+          "page header written"
+        );
+        assert.equal(readPageCount(postInfo!.data), 1, "rollover wrote entry 0 of the new page");
+      });
     });
   });
 
@@ -2240,14 +2915,10 @@ describe("solana-bridge-program", () => {
       configTimelockSecs: null,
     };
 
-    function burn(amount: BN): Promise<string> {
+    async function burn(amount: BN): Promise<string> {
       return program.methods
-        .bridge(amount, alienAddr)
-        .accountsPartial({
-          user: burnUser.publicKey,
-          walnMint,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-        })
+        .bridge(amount, alienAddr, await getPageHint())
+        .accountsPartial(await bridgeAccounts(burnUser.publicKey))
         .signers([burnUser])
         .rpc();
     }
