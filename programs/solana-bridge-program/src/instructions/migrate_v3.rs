@@ -91,6 +91,8 @@ pub fn handler(ctx: Context<MigrateV3>) -> Result<()> {
         total_burned: old.total_burned,
         min_bridge_amount: old.min_bridge_amount,
         supply_check_enabled: old.supply_check_enabled,
+        #[cfg(feature = "no-limits-dev-v3")]
+        no_limits_dev_v3: true,
         // L1 limits start fail-closed: an admin must set real caps + a non-zero
         // mint_rate via the (timelock'd) update_config before mints/burns resume.
         per_tx_cap_mint: 0,

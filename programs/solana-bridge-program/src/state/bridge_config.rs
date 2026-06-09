@@ -39,4 +39,6 @@ pub struct BridgeConfig {
     /// where the next order lands. Decoupled from `total_orders` so a future
     /// entry-size (capacity) change only affects pages created afterwards.
     pub current_page: u64,
+    #[cfg(feature = "no-limits-dev-v3")]
+    pub no_limits_dev_v3: bool,
 }

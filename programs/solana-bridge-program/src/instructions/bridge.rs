@@ -82,10 +82,18 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     require!(amount >= config.min_bridge_amount, BridgeError::AmountBelowMinimum);
 
+    #[cfg(not(feature = "no-limits-dev-v3"))]
     require!(
         config.per_tx_cap_burn > 0 && amount <= config.per_tx_cap_burn,
         BridgeError::PerTxCapExceeded
     );
+    #[cfg(feature = "no-limits-dev-v3")]
+    if !config.no_limits_dev_v3 {
+        require!(
+            config.per_tx_cap_burn > 0 && amount <= config.per_tx_cap_burn,
+            BridgeError::PerTxCapExceeded
+        );
+    }
 
     // Global, layout-independent sequence number. With positioning decoupled
     // below, this is now only a unique id / running statistic — it no longer

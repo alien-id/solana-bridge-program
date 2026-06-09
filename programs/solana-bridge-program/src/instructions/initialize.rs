@@ -122,6 +122,8 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.total_burned = 0;
     config.min_bridge_amount = params.min_bridge_amount;
     config.supply_check_enabled = true;
+    #[cfg(feature = "no-limits-dev-v3")]
+    { config.no_limits_dev_v3 = true; }
     config.config_timelock_secs = params.config_timelock_secs;
     config.pending_config_eta = 0;
     config.total_orders = 0;

@@ -23,6 +23,8 @@ pub struct UpdateConfigParams {
     pub config_timelock_secs: Option<u32>,
     pub replace_admin: Option<ReplaceAdmin>,
     pub supply_check_enabled: Option<bool>,
+    #[cfg(feature = "no-limits-dev-v3")]
+    pub no_limits_dev_v3: Option<bool>,
 }
 
 #[derive(Accounts)]
@@ -84,6 +86,12 @@ fn requires_timelock(config: &BridgeConfig, params: &UpdateConfigParams) -> bool
     }
     if let Some(b) = params.supply_check_enabled {
         if b != config.supply_check_enabled {
+            return true;
+        }
+    }
+    #[cfg(feature = "no-limits-dev-v3")]
+    if let Some(b) = params.no_limits_dev_v3 {
+        if b != config.no_limits_dev_v3 {
             return true;
         }
     }
@@ -168,6 +176,10 @@ fn apply_config(config: &mut BridgeConfig, params: &UpdateConfigParams) -> Resul
     }
     if let Some(supply_check_enabled) = params.supply_check_enabled {
         config.supply_check_enabled = supply_check_enabled;
+    }
+    #[cfg(feature = "no-limits-dev-v3")]
+    if let Some(no_limits_dev_v3) = params.no_limits_dev_v3 {
+        config.no_limits_dev_v3 = no_limits_dev_v3;
     }
     if let Some(replace) = &params.replace_admin {
         let idx = replace.index as usize;

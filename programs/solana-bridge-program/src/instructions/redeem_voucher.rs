@@ -186,12 +186,22 @@ pub fn handler(
         }
     }
 
-    require!(
-        config.per_tx_cap_mint > 0 && amount <= config.per_tx_cap_mint,
-        BridgeError::PerTxCapExceeded
-    );
-
-    config.mint_rate.consume(now_slot, amount)?;
+    #[cfg(not(feature = "no-limits-dev-v3"))]
+    {
+        require!(
+            config.per_tx_cap_mint > 0 && amount <= config.per_tx_cap_mint,
+            BridgeError::PerTxCapExceeded
+        );
+        config.mint_rate.consume(now_slot, amount)?;
+    }
+    #[cfg(feature = "no-limits-dev-v3")]
+    if !config.no_limits_dev_v3 {
+        require!(
+            config.per_tx_cap_mint > 0 && amount <= config.per_tx_cap_mint,
+            BridgeError::PerTxCapExceeded
+        );
+        config.mint_rate.consume(now_slot, amount)?;
+    }
 
     let new_total = config
         .total_minted_waln

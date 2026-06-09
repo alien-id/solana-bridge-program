@@ -10,6 +10,7 @@ name = "solana_bridge_program"
 
 [features]
 default = []
+no-limits-dev-v3 = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
