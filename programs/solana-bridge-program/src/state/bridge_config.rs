@@ -29,6 +29,7 @@ pub struct BridgeConfig {
     pub per_tx_cap_mint: u64,
     pub per_tx_cap_burn: u64,
     pub mint_rate: RateLimit,
+    pub burn_rate: RateLimit,
     pub config_timelock_secs: u32,
     pub pending_config_eta: i64,
     /// Global running count of orders ever created. A unique, monotonic id /

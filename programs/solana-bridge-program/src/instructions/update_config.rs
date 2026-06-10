@@ -17,6 +17,8 @@ pub struct UpdateConfigParams {
     pub bridge_authority: Option<Pubkey>,
     pub mint_rate_limit: Option<u64>,
     pub mint_rate_period_slots: Option<u64>,
+    pub burn_rate_limit: Option<u64>,
+    pub burn_rate_period_slots: Option<u64>,
     pub per_tx_cap_mint: Option<u64>,
     pub per_tx_cap_burn: Option<u64>,
     pub min_bridge_amount: Option<u64>,
@@ -64,6 +66,16 @@ fn requires_timelock(config: &BridgeConfig, params: &UpdateConfigParams) -> bool
             return true;
         }
     }
+    if let Some(v) = params.burn_rate_limit {
+        if v > config.burn_rate.limit {
+            return true;
+        }
+    }
+    if let Some(v) = params.burn_rate_period_slots {
+        if v < config.burn_rate.period_slots {
+            return true;
+        }
+    }
     if let Some(a) = params.bridge_authority {
         if a != config.bridge_authority {
             return true;
@@ -107,6 +119,13 @@ fn validate_params(config: &BridgeConfig, params: &UpdateConfigParams) -> Result
         .unwrap_or(config.mint_rate.period_slots);
     require!(new_limit > 0, BridgeError::InvalidRateLimitConfig);
     require!(new_period > 0, BridgeError::InvalidRateLimitConfig);
+
+    let new_burn_limit = params.burn_rate_limit.unwrap_or(config.burn_rate.limit);
+    let new_burn_period = params
+        .burn_rate_period_slots
+        .unwrap_or(config.burn_rate.period_slots);
+    require!(new_burn_limit > 0, BridgeError::InvalidRateLimitConfig);
+    require!(new_burn_period > 0, BridgeError::InvalidRateLimitConfig);
 
     let new_authority = params.bridge_authority.unwrap_or(config.bridge_authority);
     if let Some(replace) = &params.replace_admin {
@@ -153,6 +172,16 @@ fn apply_config(config: &mut BridgeConfig, params: &UpdateConfigParams) -> Resul
         config.mint_rate.period_slots = v;
         config.mint_rate.remaining = config.mint_rate.limit;
         config.mint_rate.last_slot = 0;
+    }
+    if let Some(v) = params.burn_rate_limit {
+        config.burn_rate.limit = v;
+        config.burn_rate.remaining = v;
+        config.burn_rate.last_slot = 0;
+    }
+    if let Some(v) = params.burn_rate_period_slots {
+        config.burn_rate.period_slots = v;
+        config.burn_rate.remaining = config.burn_rate.limit;
+        config.burn_rate.last_slot = 0;
     }
     if let Some(v) = params.per_tx_cap_mint {
         config.per_tx_cap_mint = v;

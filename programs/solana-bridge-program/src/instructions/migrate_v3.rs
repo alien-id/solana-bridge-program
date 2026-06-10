@@ -1,4 +1,6 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program::invoke;
+use anchor_lang::solana_program::system_instruction;
 use anchor_lang::Discriminator;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
@@ -48,13 +50,16 @@ pub struct MigrateV3<'info> {
     pub deployer: Signer<'info>,
 
     /// CHECK: PDA verified via seeds; deserialized as BridgeConfigV2 then rewritten as the
-    /// unified BridgeConfig. This is a SHRINK (318 -> 314), so no rent top-up / system_program.
+    /// unified BridgeConfig. This is a GROW (318 -> 346), so the deployer tops up rent
+    /// for the extra bytes before the resize.
     #[account(
         mut,
         seeds = [BRIDGE_CONFIG_SEED],
         bump,
     )]
     pub bridge_config: UncheckedAccount<'info>,
+
+    pub system_program: Program<'info, System>,
 }
 
 pub fn handler(ctx: Context<MigrateV3>) -> Result<()> {
@@ -72,6 +77,24 @@ pub fn handler(ctx: Context<MigrateV3>) -> Result<()> {
         let mut slice: &[u8] = &data[8..];
         BridgeConfigV2::deserialize(&mut slice).map_err(|_| error!(BridgeError::Overflow))?
     };
+
+    let rent = Rent::get()?;
+    let new_minimum_balance = rent.minimum_balance(new_size);
+    let current_lamports = account_info.lamports();
+    if new_minimum_balance > current_lamports {
+        invoke(
+            &system_instruction::transfer(
+                ctx.accounts.deployer.key,
+                account_info.key,
+                new_minimum_balance.saturating_sub(current_lamports),
+            ),
+            &[
+                ctx.accounts.deployer.to_account_info(),
+                account_info.clone(),
+                ctx.accounts.system_program.to_account_info(),
+            ],
+        )?;
+    }
 
     account_info.resize(new_size)?;
 
@@ -91,11 +114,12 @@ pub fn handler(ctx: Context<MigrateV3>) -> Result<()> {
         total_burned: old.total_burned,
         min_bridge_amount: old.min_bridge_amount,
         supply_check_enabled: old.supply_check_enabled,
-        // L1 limits start fail-closed: an admin must set real caps + a non-zero
-        // mint_rate via the (timelock'd) update_config before mints/burns resume.
+        // L1 limits start fail-closed: an admin must set real caps + non-zero
+        // mint/burn rates via the (timelock'd) update_config before mints/burns resume.
         per_tx_cap_mint: 0,
         per_tx_cap_burn: 0,
         mint_rate: RateLimit::default(),
+        burn_rate: RateLimit::default(),
         config_timelock_secs: 0,
         pending_config_eta: 0,
         // page cursor carried over from the already-applied page migration.

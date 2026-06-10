@@ -14,6 +14,8 @@ pub struct InitializeParams {
     pub min_bridge_amount: u64,
     pub mint_rate_limit: u64,
     pub mint_rate_period_slots: u64,
+    pub burn_rate_limit: u64,
+    pub burn_rate_period_slots: u64,
     pub per_tx_cap_mint: u64,
     pub per_tx_cap_burn: u64,
     pub config_timelock_secs: u32,
@@ -80,6 +82,14 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     };
     mint_rate.validate_config()?;
 
+    let burn_rate = RateLimit {
+        limit: params.burn_rate_limit,
+        period_slots: params.burn_rate_period_slots,
+        remaining: params.burn_rate_limit,
+        last_slot: 0,
+    };
+    burn_rate.validate_config()?;
+
     // The supply-integrity check assumes accounting starts from zero
     // (total_minted_waln = total_burned = 0). A mint that already has supply at
     // init would make on_chain_supply > expected_supply on the first redeem/bridge
@@ -117,6 +127,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.config_votes = [false; NUM_ADMINS];
     config.pending_config_hash = [0u8; 32];
     config.mint_rate = mint_rate;
+    config.burn_rate = burn_rate;
     config.per_tx_cap_mint = params.per_tx_cap_mint;
     config.per_tx_cap_burn = params.per_tx_cap_burn;
     config.total_burned = 0;

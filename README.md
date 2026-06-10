@@ -60,21 +60,21 @@ A dedicated Solana keypair (`bridge_authority`) registered via the admin multisi
 
 ## Rate Limiter
 
-Both directions have a per-transaction cap (`per_tx_cap_mint` / `per_tx_cap_burn`). The mint direction additionally has a slot-based token bucket (`mint_rate`, a `RateLimit`); the burn direction has only its per-transaction cap (no daily bucket). The bucket refills linearly per slot (slot count is the canonical Solana time source; `216_000` slots ≈ 24h at 400ms slots).
+Both directions have a per-transaction cap (`per_tx_cap_mint` / `per_tx_cap_burn`) and a slot-based daily token bucket (`mint_rate` / `burn_rate`, each a `RateLimit`). A bucket refills linearly per slot (slot count is the canonical Solana time source; `216_000` slots ≈ 24h at 400ms slots).
 
 | Parameter | Description |
 |---|---|
 | `per_tx_cap_mint` / `per_tx_cap_burn` | Max wALN per single mint / burn (`0` = instruction blocked) |
-| `mint_rate.limit` | Mint token-bucket capacity per window (`0` = rate limit disabled) |
-| `mint_rate.period_slots` | Refill window length, in slots |
-| `mint_rate.remaining` | Tokens currently available |
-| `mint_rate.last_slot` | Slot of the last refill/consume |
+| `mint_rate.limit` / `burn_rate.limit` | Token-bucket capacity per window (must be `> 0`) |
+| `mint_rate.period_slots` / `burn_rate.period_slots` | Refill window length, in slots |
+| `*.remaining` | Tokens currently available |
+| `*.last_slot` | Slot of the last refill/consume |
 
 ## Config Timelock
 
 `vote_update_config` collects a 2-of-3 admin vote. Once quorum is reached, the change is either applied immediately or queued behind a timelock, depending on what it does:
 
-- **Applied immediately:** lowering a cap (`per_tx_cap_*` down, `mint_rate.limit` down, `mint_rate.period_slots` up) and `min_bridge_amount` — tightening is a safety move.
+- **Applied immediately:** lowering a cap (`per_tx_cap_*` down, `mint_rate.limit` / `burn_rate.limit` down, `*_rate.period_slots` up) and `min_bridge_amount` — tightening is a safety move.
 - **Queued for `config_timelock_secs`:** raising a cap, shortening the rate window, rotating `bridge_authority`, replacing an admin, or changing `enable_threshold` / `supply_check_enabled` / `config_timelock_secs` itself.
 
 A queued change is recorded as `pending_config_eta` (unix seconds). After it elapses, any admin calls `execute_config` (re-supplying the same params, matched by hash) to apply it; any single admin may `cancel_config` to veto it during the window. Only one change may be queued at a time. `config_timelock_secs` is operator-set (`0` = no delay), capped at `MAX_TIMELOCK_SECS` (30 days); **changing it waits the *current* timelock**, so the delay can't be weakened faster than the active value allows.
