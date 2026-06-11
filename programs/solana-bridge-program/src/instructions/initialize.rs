@@ -2,9 +2,9 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::state::BridgeConfig;
+use crate::state::{BridgeConfig, RateLimit};
 
 #[derive(AnchorSerialize, AnchorDeserialize)]
 pub struct InitializeParams {
@@ -12,10 +12,13 @@ pub struct InitializeParams {
     pub enable_threshold: u8,
     pub bridge_authority: Pubkey,
     pub min_bridge_amount: u64,
-    pub max_amount_per_slots: u64,
-    pub slot_window: u64,
-    pub max_amount_per_seconds: u64,
-    pub time_window: i64,
+    pub mint_rate_limit: u64,
+    pub mint_rate_period_slots: u64,
+    pub burn_rate_limit: u64,
+    pub burn_rate_period_slots: u64,
+    pub per_tx_cap_mint: u64,
+    pub per_tx_cap_burn: u64,
+    pub config_timelock_secs: u32,
 }
 
 #[derive(Accounts)]
@@ -64,6 +67,29 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidParam
     );
 
+    require!(params.per_tx_cap_mint > 0, BridgeError::InvalidParam);
+    require!(params.per_tx_cap_burn > 0, BridgeError::InvalidParam);
+    require!(
+        params.config_timelock_secs <= MAX_TIMELOCK_SECS,
+        BridgeError::TimelockExceedsMax
+    );
+
+    let mint_rate = RateLimit {
+        limit: params.mint_rate_limit,
+        period_slots: params.mint_rate_period_slots,
+        remaining: params.mint_rate_limit,
+        last_slot: 0,
+    };
+    mint_rate.validate_config()?;
+
+    let burn_rate = RateLimit {
+        limit: params.burn_rate_limit,
+        period_slots: params.burn_rate_period_slots,
+        remaining: params.burn_rate_limit,
+        last_slot: 0,
+    };
+    burn_rate.validate_config()?;
+
     // The supply-integrity check assumes accounting starts from zero
     // (total_minted_waln = total_burned = 0). A mint that already has supply at
     // init would make on_chain_supply > expected_supply on the first redeem/bridge
@@ -72,14 +98,6 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         ctx.accounts.waln_mint.supply == 0,
         BridgeError::InvalidParam
     );
-
-    if params.max_amount_per_slots > 0 {
-        require!(params.slot_window > 0, BridgeError::InvalidRateLimitConfig);
-    }
-    if params.max_amount_per_seconds > 0 {
-        require!(params.time_window > 0, BridgeError::InvalidRateLimitConfig);
-    }
-    require!(params.time_window >= 0, BridgeError::InvalidParam);
 
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
@@ -108,17 +126,15 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     config.enable_burn_votes = [false; NUM_ADMINS];
     config.config_votes = [false; NUM_ADMINS];
     config.pending_config_hash = [0u8; 32];
-    config.max_amount_per_slots = params.max_amount_per_slots;
-    config.slot_window = params.slot_window;
-    config.max_amount_per_seconds = params.max_amount_per_seconds;
-    config.time_window = params.time_window;
-    config.slot_window_start = 0;
-    config.slot_window_minted = 0;
-    config.time_window_start = 0;
-    config.time_window_minted = 0;
+    config.mint_rate = mint_rate;
+    config.burn_rate = burn_rate;
+    config.per_tx_cap_mint = params.per_tx_cap_mint;
+    config.per_tx_cap_burn = params.per_tx_cap_burn;
     config.total_burned = 0;
     config.min_bridge_amount = params.min_bridge_amount;
     config.supply_check_enabled = true;
+    config.config_timelock_secs = params.config_timelock_secs;
+    config.pending_config_eta = 0;
     config.total_orders = 0;
     config.current_page = 0;
 

@@ -82,6 +82,14 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     require!(amount >= config.min_bridge_amount, BridgeError::AmountBelowMinimum);
 
+    require!(
+        config.per_tx_cap_burn > 0 && amount <= config.per_tx_cap_burn,
+        BridgeError::PerTxCapExceeded
+    );
+
+    let now_slot = Clock::get()?.slot;
+    config.burn_rate.consume(now_slot, amount)?;
+
     // Global, layout-independent sequence number. With positioning decoupled
     // below, this is now only a unique id / running statistic — it no longer
     // dictates which page or offset the order lands on.

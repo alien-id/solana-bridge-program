@@ -34,6 +34,14 @@ pub mod solana_bridge_program {
         update_config::handler(ctx, params)
     }
 
+    pub fn execute_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {
+        update_config::execute_config(ctx, params)
+    }
+
+    pub fn cancel_config(ctx: Context<VoteUpdateConfig>) -> Result<()> {
+        update_config::cancel_config(ctx)
+    }
+
     pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], page_hint: u64) -> Result<()> {
         bridge::handler(ctx, amount, alien_address, page_hint)
     }
@@ -42,7 +50,7 @@ pub mod solana_bridge_program {
         revoke_config_vote::handler(ctx)
     }
 
-    pub fn migrate_v2(ctx: Context<MigrateV2>) -> Result<()> {
-        migrate_v2::handler(ctx)
+    pub fn migrate_v3(ctx: Context<MigrateV3>) -> Result<()> {
+        migrate_v3::handler(ctx)
     }
 }

@@ -1,7 +1,8 @@
 use admin_cli::handlers::{
-    handle_bridge, handle_disable, handle_info, handle_migrate_v2, handle_order_info,
-    handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_bridge, handle_disable, handle_info, handle_order_info,
+    handle_initialize, handle_migrate_v3, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
+    handle_execute_config, handle_cancel_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -55,13 +56,19 @@ enum Commands {
         #[arg(long)]
         min_bridge_amount: u64,
         #[arg(long, default_value = "0")]
-        max_amount_per_slots: u64,
+        mint_rate_limit: u64,
+        #[arg(long, default_value_t = solana_bridge_program::constants::SLOTS_PER_DAY)]
+        mint_rate_period_slots: u64,
         #[arg(long, default_value = "0")]
-        slot_window: u64,
+        burn_rate_limit: u64,
+        #[arg(long, default_value_t = solana_bridge_program::constants::SLOTS_PER_DAY)]
+        burn_rate_period_slots: u64,
+        #[arg(long)]
+        per_tx_cap_mint: u64,
+        #[arg(long)]
+        per_tx_cap_burn: u64,
         #[arg(long, default_value = "0")]
-        max_amount_per_seconds: u64,
-        #[arg(long, default_value = "0")]
-        time_window: i64,
+        config_timelock_secs: u32,
     },
     Disable {
         #[arg(long, value_parser = parse_pause_target)]
@@ -81,18 +88,53 @@ enum Commands {
         #[arg(long)]
         replace_admin_pubkey: Option<String>,
         #[arg(long)]
-        max_amount_per_slots: Option<u64>,
+        mint_rate_limit: Option<u64>,
         #[arg(long)]
-        slot_window: Option<u64>,
+        mint_rate_period_slots: Option<u64>,
         #[arg(long)]
-        max_amount_per_seconds: Option<u64>,
+        burn_rate_limit: Option<u64>,
         #[arg(long)]
-        time_window: Option<i64>,
+        burn_rate_period_slots: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_mint: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_burn: Option<u64>,
         #[arg(long)]
         min_bridge_amount: Option<u64>,
         #[arg(long)]
         supply_check_enabled: Option<bool>,
+        #[arg(long)]
+        config_timelock_secs: Option<u32>,
     },
+    ExecuteConfig {
+        #[arg(long)]
+        enable_threshold: Option<u8>,
+        #[arg(long)]
+        bridge_authority: Option<String>,
+        #[arg(long)]
+        replace_admin_index: Option<u8>,
+        #[arg(long)]
+        replace_admin_pubkey: Option<String>,
+        #[arg(long)]
+        mint_rate_limit: Option<u64>,
+        #[arg(long)]
+        mint_rate_period_slots: Option<u64>,
+        #[arg(long)]
+        burn_rate_limit: Option<u64>,
+        #[arg(long)]
+        burn_rate_period_slots: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_mint: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_burn: Option<u64>,
+        #[arg(long)]
+        min_bridge_amount: Option<u64>,
+        #[arg(long)]
+        supply_check_enabled: Option<bool>,
+        #[arg(long)]
+        config_timelock_secs: Option<u32>,
+    },
+    CancelConfig,
     RedeemVoucher {
         #[arg(long, help = "Voucher ID as a 64-character hex string (32 bytes)")]
         voucher_id: String,
@@ -117,7 +159,7 @@ enum Commands {
         #[arg(long)]
         order_id: u64,
     },
-    MigrateV2,
+    MigrateV3,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -193,10 +235,13 @@ fn main() -> Result<()> {
             enable_threshold,
             bridge_authority,
             min_bridge_amount,
-            max_amount_per_slots,
-            slot_window,
-            max_amount_per_seconds,
-            time_window,
+            mint_rate_limit,
+            mint_rate_period_slots,
+            burn_rate_limit,
+            burn_rate_period_slots,
+            per_tx_cap_mint,
+            per_tx_cap_burn,
+            config_timelock_secs,
         } => {
             let waln_mint = waln_mint
                 .parse::<Pubkey>()
@@ -220,10 +265,13 @@ fn main() -> Result<()> {
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
-                max_amount_per_slots,
-                slot_window,
-                max_amount_per_seconds,
-                time_window,
+                mint_rate_limit,
+                mint_rate_period_slots,
+                burn_rate_limit,
+                burn_rate_period_slots,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
+                config_timelock_secs,
             )?
         }
         Commands::Disable { target } => handle_disable(&program, target)?,
@@ -233,12 +281,15 @@ fn main() -> Result<()> {
             bridge_authority,
             replace_admin_index,
             replace_admin_pubkey,
-            max_amount_per_slots,
-            slot_window,
-            max_amount_per_seconds,
-            time_window,
+            mint_rate_limit,
+            mint_rate_period_slots,
+            burn_rate_limit,
+            burn_rate_period_slots,
+            per_tx_cap_mint,
+            per_tx_cap_burn,
             min_bridge_amount,
             supply_check_enabled,
+            config_timelock_secs,
         } => {
             let bridge_authority = bridge_authority
                 .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
@@ -253,12 +304,15 @@ fn main() -> Result<()> {
                 bridge_authority,
                 replace_admin_index,
                 replace_admin_pubkey,
-                max_amount_per_slots,
-                slot_window,
-                max_amount_per_seconds,
-                time_window,
+                mint_rate_limit,
+                mint_rate_period_slots,
+                burn_rate_limit,
+                burn_rate_period_slots,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
                 min_bridge_amount,
                 supply_check_enabled,
+                config_timelock_secs,
             )?
         }
         Commands::RedeemVoucher {
@@ -277,6 +331,45 @@ fn main() -> Result<()> {
             handle_redeem_voucher(&program, voucher_id, amount, recipient)?
         }
         Commands::RevokeConfigVote => handle_revoke_config_vote(&program)?,
+        Commands::ExecuteConfig {
+            enable_threshold,
+            bridge_authority,
+            replace_admin_index,
+            replace_admin_pubkey,
+            mint_rate_limit,
+            mint_rate_period_slots,
+            burn_rate_limit,
+            burn_rate_period_slots,
+            per_tx_cap_mint,
+            per_tx_cap_burn,
+            min_bridge_amount,
+            supply_check_enabled,
+            config_timelock_secs,
+        } => {
+            let bridge_authority = bridge_authority
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
+                .transpose()?;
+            let replace_admin_pubkey = replace_admin_pubkey
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e)))
+                .transpose()?;
+            handle_execute_config(
+                &program,
+                enable_threshold,
+                bridge_authority,
+                replace_admin_index,
+                replace_admin_pubkey,
+                mint_rate_limit,
+                mint_rate_period_slots,
+                burn_rate_limit,
+                burn_rate_period_slots,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
+                min_bridge_amount,
+                supply_check_enabled,
+                config_timelock_secs,
+            )?
+        }
+        Commands::CancelConfig => handle_cancel_config(&program)?,
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
@@ -292,7 +385,7 @@ fn main() -> Result<()> {
             handle_bridge(&program, amount, addr)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
-        Commands::MigrateV2 => handle_migrate_v2(&program)?,
+        Commands::MigrateV3 => handle_migrate_v3(&program)?,
     }
 
     Ok(())

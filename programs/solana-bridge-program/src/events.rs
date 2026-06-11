@@ -1,13 +1,6 @@
 use anchor_lang::prelude::*;
 
 #[event]
-pub struct WalnMinted {
-    pub recipient: Pubkey,
-    pub amount: u64,
-    pub total_minted: u64,
-}
-
-#[event]
 pub struct MintPaused {
     pub actor: Pubkey,
 }
@@ -56,4 +49,20 @@ pub struct AdminReplaced {
     pub index: u8,
     pub old_pubkey: Pubkey,
     pub new_pubkey: Pubkey,
+}
+
+#[event]
+pub struct BridgeAuthorityRotated {
+    pub old_authority: Pubkey,
+    pub new_authority: Pubkey,
+}
+
+#[event]
+pub struct ConfigQueued {
+    pub eta: i64,
+}
+
+#[event]
+pub struct ConfigCancelled {
+    pub actor: Pubkey,
 }

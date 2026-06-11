@@ -52,6 +52,16 @@ pub enum BridgeError {
     InvalidAdminIndex,
     #[msg("Migration already applied: account is already at the expected size")]
     AlreadyMigrated,
+    #[msg("Amount exceeds the maximum allowed per transaction")]
+    PerTxCapExceeded,
+    #[msg("Config timelock has not elapsed yet")]
+    TimelockNotElapsed,
+    #[msg("No pending config change to execute or cancel")]
+    NoPendingConfig,
+    #[msg("A config change is already pending; execute or cancel it first")]
+    ConfigAlreadyPending,
+    #[msg("Timelock exceeds the maximum allowed")]
+    TimelockExceedsMax,
     #[msg("Order page account has an invalid layout or discriminator")]
     InvalidOrderPage,
     #[msg("page_hint must equal the page where this order lands (or one page behind)")]

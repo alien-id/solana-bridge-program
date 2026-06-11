@@ -60,14 +60,24 @@ A dedicated Solana keypair (`bridge_authority`) registered via the admin multisi
 
 ## Rate Limiter
 
-Two independent rate limits on minting (both can be active simultaneously):
+Both directions have a per-transaction cap (`per_tx_cap_mint` / `per_tx_cap_burn`) and a slot-based daily token bucket (`mint_rate` / `burn_rate`, each a `RateLimit`). A bucket refills linearly per slot (slot count is the canonical Solana time source; `216_000` slots ≈ 24h at 400ms slots).
 
 | Parameter | Description |
 |---|---|
-| `max_amount_per_slots` | Max wALN mintable within `slot_window` slots (0 = disabled) |
-| `slot_window` | Slot-based window size |
-| `max_amount_per_seconds` | Max wALN mintable within `time_window` seconds (0 = disabled) |
-| `time_window` | Time-based window duration |
+| `per_tx_cap_mint` / `per_tx_cap_burn` | Max wALN per single mint / burn (`0` = instruction blocked) |
+| `mint_rate.limit` / `burn_rate.limit` | Token-bucket capacity per window (must be `> 0`) |
+| `mint_rate.period_slots` / `burn_rate.period_slots` | Refill window length, in slots |
+| `*.remaining` | Tokens currently available |
+| `*.last_slot` | Slot of the last refill/consume |
+
+## Config Timelock
+
+`vote_update_config` collects a 2-of-3 admin vote. Once quorum is reached, the change is either applied immediately or queued behind a timelock, depending on what it does:
+
+- **Applied immediately:** lowering a cap (`per_tx_cap_*` down, `mint_rate.limit` / `burn_rate.limit` down, `*_rate.period_slots` up) and `min_bridge_amount` — tightening is a safety move.
+- **Queued for `config_timelock_secs`:** raising a cap, shortening the rate window, rotating `bridge_authority`, replacing an admin, or changing `enable_threshold` / `supply_check_enabled` / `config_timelock_secs` itself.
+
+A queued change is recorded as `pending_config_eta` (unix seconds). After it elapses, any admin calls `execute_config` (re-supplying the same params, matched by hash) to apply it; any single admin may `cancel_config` to veto it during the window. Only one change may be queued at a time. `config_timelock_secs` is operator-set (`0` = no delay), capped at `MAX_TIMELOCK_SECS` (30 days); **changing it waits the *current* timelock**, so the delay can't be weakened faster than the active value allows.
 
 ## Supply Integrity
 
@@ -85,13 +95,15 @@ The contract tracks `total_minted_waln` and `total_burned` internally. Before ea
 
 | Event | Emitted when |
 |---|---|
-| `WalnMinted` | wALN successfully minted |
 | `BridgeOrderCreated` | New bridge-back order created |
 | `OrderExecuted` | Order fulfilled and wALN burned |
 | `OrderCancelled` | Order cancelled and wALN returned |
 | `MintPaused` / `MintUnpaused` | Mint pause state changes |
 | `BurnPaused` / `BurnUnpaused` | Burn pause state changes |
 | `SupplyMismatchPaused` | Supply integrity check failed |
+| `BridgeAuthorityRotated` | `bridge_authority` rotated (on apply) |
+| `ConfigQueued` | A timelocked config change was queued |
+| `ConfigCancelled` | A queued config change was vetoed |
 
 ## State Accounts
 
