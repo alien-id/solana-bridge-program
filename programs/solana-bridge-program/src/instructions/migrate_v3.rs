@@ -2,9 +2,11 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_lang::solana_program::system_instruction;
 use anchor_lang::Discriminator;
-use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS, SLOTS_PER_DAY};
 use crate::errors::BridgeError;
 use crate::state::{BridgeConfig, RateLimit};
+
+pub const UNREACHABLE_LIMIT: u64 = 1_000_000_000_000_000_000;
 
 /// On-chain layout BEFORE this migration: the page-model `BridgeConfig` as
 /// deployed by the new-ordering migration (318 bytes total = 8 discriminator +
@@ -114,12 +116,21 @@ pub fn handler(ctx: Context<MigrateV3>) -> Result<()> {
         total_burned: old.total_burned,
         min_bridge_amount: old.min_bridge_amount,
         supply_check_enabled: old.supply_check_enabled,
-        // L1 limits start fail-closed: an admin must set real caps + non-zero
-        // mint/burn rates via the (timelock'd) update_config before mints/burns resume.
-        per_tx_cap_mint: 0,
-        per_tx_cap_burn: 0,
-        mint_rate: RateLimit::default(),
-        burn_rate: RateLimit::default(),
+        // Unreachable limits for devnet
+        per_tx_cap_mint: UNREACHABLE_LIMIT,
+        per_tx_cap_burn: UNREACHABLE_LIMIT,
+        mint_rate: RateLimit {
+            limit: UNREACHABLE_LIMIT,
+            period_slots: SLOTS_PER_DAY,
+            remaining: UNREACHABLE_LIMIT,
+            last_slot: 0,
+        },
+        burn_rate: RateLimit {
+            limit: UNREACHABLE_LIMIT,
+            period_slots: SLOTS_PER_DAY,
+            remaining: UNREACHABLE_LIMIT,
+            last_slot: 0,
+        },
         config_timelock_secs: 0,
         pending_config_eta: 0,
         // page cursor carried over from the already-applied page migration.
