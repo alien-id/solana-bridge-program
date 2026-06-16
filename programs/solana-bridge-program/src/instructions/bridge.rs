@@ -15,6 +15,8 @@ use crate::state::{
 #[instruction(amount: u64, alien_address: [u8; 16], page_hint: u64)]
 pub struct Bridge<'info> {
     #[account(mut)]
+    pub caller: Signer<'info>,
+
     pub user: Signer<'info>,
 
     #[account(
@@ -112,7 +114,7 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
         BridgeError::InvalidPageHint
     );
 
-    let user_ai   = ctx.accounts.user.to_account_info();
+    let caller_ai = ctx.accounts.caller.to_account_info();
     let system_ai = ctx.accounts.system_program.to_account_info();
 
     // Resolve the account backing config.current_page.
@@ -124,7 +126,7 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     // Create the active page lazily, then read its self-described fill state.
     if cur_ai.data_is_empty() {
-        create_page(&cur_ai, &user_ai, &system_ai, current_page, cur_bump, ctx.program_id)?;
+        create_page(&cur_ai, &caller_ai, &system_ai, current_page, cur_bump, ctx.program_id)?;
     }
     let (cur_count, cur_capacity) = {
         let data = cur_ai.try_borrow_data()?;
@@ -148,7 +150,7 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
         let next_page = current_page.checked_add(1).ok_or(BridgeError::Overflow)?; // == hint_hi
 
         if next_ai.data_is_empty() {
-            create_page(&next_ai, &user_ai, &system_ai, next_page, next_bump, ctx.program_id)?;
+            create_page(&next_ai, &caller_ai, &system_ai, next_page, next_bump, ctx.program_id)?;
         }
         let next_offset = {
             let data = next_ai.try_borrow_data()?;

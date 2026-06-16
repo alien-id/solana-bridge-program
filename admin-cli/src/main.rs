@@ -154,6 +154,9 @@ enum Commands {
         /// 16-byte alien chain address as hex string (32 hex chars)
         #[arg(long)]
         alien_address: String,
+        /// Fee payer for the transaction (defaults to the signing keypair)
+        #[arg(long)]
+        caller: Option<String>,
     },
     OrderInfo {
         #[arg(long)]
@@ -376,13 +379,16 @@ fn main() -> Result<()> {
                 .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))?;
             handle_replace_bridge_authority(&program, bridge_authority)?
         }
-        Commands::Bridge { amount, alien_address } => {
+        Commands::Bridge { amount, alien_address, caller } => {
             let bytes = hex::decode(&alien_address)
                 .map_err(|e| anyhow!("Invalid alien_address hex: {}", e))?;
             let addr: [u8; 16] = bytes
                 .try_into()
                 .map_err(|_| anyhow!("alien_address must be exactly 16 bytes (32 hex chars)"))?;
-            handle_bridge(&program, amount, addr)?
+            let caller = caller
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid caller: {}", e)))
+                .transpose()?;
+            handle_bridge(&program, amount, addr, caller)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
         Commands::MigrateV3 => handle_migrate_v3(&program)?,

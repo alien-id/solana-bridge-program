@@ -29,7 +29,7 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 - `revoke-config-vote` — revoke the caller's own pending `vote-update-config` vote; resets the pending config hash if no votes remain (any admin)
 - `migrate-v1` — one-time post-upgrade migration: reallocates the bridge config account to the new size and sets `supply_check_enabled = true` (deployer signs; run once after upgrading to a version that adds this field)
 - `replace-bridge-authority --bridge-authority <PUBKEY>` — cast a vote to replace the bridge authority; applies when threshold is reached (any admin)
-- `bridge --amount <AMOUNT> --alien-address <HEX>` — burn wALN and create a bridge order to the alien chain; `--alien-address` is a 16-byte alien chain address encoded as 32 hex characters (keypair is the user signing the burn)
+- `bridge --amount <AMOUNT> --alien-address <HEX> [--caller <PUBKEY>]` — burn wALN and create a bridge order to the alien chain; `--alien-address` is a 16-byte alien chain address encoded as 32 hex characters (keypair is the user signing the burn); `--caller` optionally specifies a separate fee-payer pubkey for transaction fees and page rent (defaults to the signing keypair)
 - `order-info --order-id <ID>` — fetch and display the on-chain state of a bridge order by its numeric ID
 
 ### Rate Limiter Parameters (via `vote-update-config`)
@@ -67,8 +67,10 @@ Both rate limits can be active simultaneously. Either can be disabled independen
   - `admin-cli vote-update-config --max-amount-per-slots 0 --slot-window 0`
 - Redeem a bridge voucher (bridge authority):
   - `admin-cli --keypair ~/.config/solana/bridge-authority.json redeem-voucher --voucher-id 42 --amount 1000000000 --recipient <USER_PUBKEY>`
-- Bridge wALN to the alien chain (user signs):
+- Bridge wALN to the alien chain (user signs, user also pays fees):
   - `admin-cli --keypair ~/.config/solana/user.json bridge --amount 2000000000000 --alien-address 000000010100000000000550ddb1afe5`
+- Bridge wALN to the alien chain with a separate fee payer:
+  - `admin-cli --keypair ~/.config/solana/user.json bridge --amount 2000000000000 --alien-address 000000010100000000000550ddb1afe5 --caller <FEE_PAYER_PUBKEY>`
 - Revoke your own config vote (any admin):
   - `admin-cli revoke-config-vote`
 - Vote to replace the bridge authority:

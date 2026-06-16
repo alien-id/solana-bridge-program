@@ -20,6 +20,10 @@ hex = "0.4"
 solana-rpc-client = "2.3.13"
 spl-transfer-hook-interface = "0.10.0"
 tokio = { version = "1", features = ["rt"] }
+base64 = "0.22"
+bincode = "1"
+solana-rpc-client-api = "2.3.13"
+solana-transaction-status-client-types = "2.3.13"
 
 [lib]
 crate-type = ["cdylib", "lib"]

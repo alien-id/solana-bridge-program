@@ -1842,10 +1842,11 @@ describe("solana-bridge-program", () => {
   }
 
   // Accounts for every bridge() call. Pass alongside `await getPageHint()` as the 3rd method arg.
-  async function bridgeAccounts(user: PublicKey) {
+  async function bridgeAccounts(user: PublicKey, caller?: PublicKey) {
     const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
     const pages = bridgePageAccounts(program.programId, BigInt(config.currentPage.toString()));
     return {
+      caller: caller ?? user,
       user,
       walnMint,
       orderPageLo: pages.orderPageLo,
@@ -1961,6 +1962,7 @@ describe("solana-bridge-program", () => {
         await program.methods
           .bridge(new BN(0), alienAddress, new BN(pages.pageHint.toString()))
           .accountsStrict({
+            caller: zeroBalUser.publicKey,
             user: zeroBalUser.publicKey,
             bridgeConfig: bridgeConfigPda,
             walnMint,
@@ -2502,6 +2504,7 @@ describe("solana-bridge-program", () => {
           await program.methods
             .bridge(BRIDGE_AMOUNT, alienAddress, new BN(pages.pageHint.toString()))
             .accountsStrict({
+              caller: bridgeUser.publicKey,
               user: bridgeUser.publicKey,
               bridgeConfig: bridgeConfigPda,
               walnMint,
@@ -2528,6 +2531,7 @@ describe("solana-bridge-program", () => {
           await program.methods
             .bridge(BRIDGE_AMOUNT, alienAddress, new BN(pages.pageHint.toString()))
             .accountsStrict({
+              caller: bridgeUser.publicKey,
               user: bridgeUser.publicKey,
               bridgeConfig: bridgeConfigPda,
               walnMint,
@@ -2554,6 +2558,7 @@ describe("solana-bridge-program", () => {
           await program.methods
             .bridge(BRIDGE_AMOUNT, alienAddress, new BN(pages.pageHint.toString()))
             .accountsStrict({
+              caller: bridgeUser.publicKey,
               user: bridgeUser.publicKey,
               bridgeConfig: bridgeConfigPda,
               walnMint: fakeMint,
@@ -2727,6 +2732,7 @@ describe("solana-bridge-program", () => {
           await program.methods
             .bridge(FILL_AMOUNT, alienAddress, new BN(currentIndex.toString()))
             .accountsStrict({
+              caller: bridgeUser.publicKey,
               user: bridgeUser.publicKey,
               bridgeConfig: bridgeConfigPda,
               walnMint,
@@ -2756,6 +2762,7 @@ describe("solana-bridge-program", () => {
             program.methods
               .bridge(BRIDGE_AMOUNT, alien, new BN(currentIndex.toString()))
               .accountsStrict({
+                caller: bridgeUser.publicKey,
                 user: bridgeUser.publicKey,
                 bridgeConfig: bridgeConfigPda,
                 walnMint,
@@ -2860,6 +2867,7 @@ describe("solana-bridge-program", () => {
           await program.methods
             .bridge(FILL_AMOUNT, alienAddress, new BN(currentIndex.toString()))
             .accountsStrict({
+              caller: bridgeUser.publicKey,
               user: bridgeUser.publicKey,
               bridgeConfig: bridgeConfigPda,
               walnMint,
@@ -2879,6 +2887,7 @@ describe("solana-bridge-program", () => {
         await program.methods
           .bridge(BRIDGE_AMOUNT, alienAddress, new BN(currentIndex.toString()))
           .accountsStrict({
+            caller: bridgeUser.publicKey,
             user: bridgeUser.publicKey,
             bridgeConfig: bridgeConfigPda,
             walnMint,

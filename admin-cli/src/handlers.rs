@@ -608,6 +608,7 @@ pub fn handle_bridge(
     program: &Program<Arc<Keypair>>,
     amount: u64,
     alien_address: [u8; 16],
+    caller: Option<Pubkey>,
 ) -> Result<()> {
     let program_id = program.id();
     let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
@@ -618,6 +619,7 @@ pub fn handle_bridge(
 
     let waln_mint = config.waln_mint;
     let user = program.payer();
+    let caller = caller.unwrap_or(user);
 
     let user_token_account =
         anchor_spl::associated_token::get_associated_token_address_with_program_id(
@@ -634,6 +636,7 @@ pub fn handle_bridge(
     let (order_page_hi, _) = get_order_page_address(&program_id, page_hint + 1);
 
     println!("Bridging {} WALN ({} base units)...", amount as f64 / 1e9, amount);
+    println!("  Caller (fee payer):   {}", caller);
     println!("  User:                 {}", user);
     println!("  User ATA:             {}", user_token_account);
     println!("  Order ID (predicted): {}", total_orders);
@@ -644,6 +647,7 @@ pub fn handle_bridge(
     let tx = program
         .request()
         .accounts(solana_bridge_program::accounts::Bridge {
+            caller,
             user,
             bridge_config: bridge_config_pubkey,
             waln_mint,
@@ -659,3 +663,4 @@ pub fn handle_bridge(
     println!("Transaction successful: {}", tx);
     Ok(())
 }
+
