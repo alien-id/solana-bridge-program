@@ -21,7 +21,7 @@ admin-cli [--keypair <PATH> | --keypair-base58-file <PATH>] [--cluster <CLUSTER_
 
 ### Commands
 - `info` — print bridge config state, balances, admin votes, rate limiter config, and pending config hash
-- `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --min-bridge-amount <AMOUNT>` — initialize the bridge program (deployer signs)
+- `initialize --waln-mint <PUBKEY> --admin1 <PUBKEY> --admin2 <PUBKEY> --admin3 <PUBKEY> --enable-threshold <N> --bridge-authority <PUBKEY> --min-bridge-amount <AMOUNT> --per-tx-cap-mint <AMOUNT> --per-tx-cap-burn <AMOUNT> [--mint-rate-limit <AMOUNT>] [--mint-rate-period-slots <SLOTS>] [--burn-rate-limit <AMOUNT>] [--burn-rate-period-slots <SLOTS>] [--config-timelock-secs <SECONDS>]` — initialize the bridge program (deployer signs); `--mint-rate-limit` and `--burn-rate-limit` default to `0` (disabled); `--mint-rate-period-slots` and `--burn-rate-period-slots` default to one day in slots; `--config-timelock-secs` defaults to `0`
 - `disable --target <mint|burn>` — pause mint or burn independently; clears all pending enable votes for that target (any admin)
 - `vote-enable --target <mint|burn>` — cast a vote to unpause mint or burn; activates when threshold is reached (any admin)
 - `vote-update-config [--enable-threshold <N>] [--bridge-authority <PUBKEY>] [--replace-admin-index <INDEX> --replace-admin-pubkey <PUBKEY>] [--max-amount-per-slots <AMOUNT>] [--slot-window <SLOTS>] [--max-amount-per-seconds <AMOUNT>] [--time-window <SECONDS>] [--min-bridge-amount <AMOUNT>] [--supply-check-enabled <true|false>]` — cast a vote to update config params; applies when threshold is reached (any admin; `--replace-admin-index` and `--replace-admin-pubkey` must be provided together)
@@ -48,7 +48,7 @@ Both rate limits can be active simultaneously. Either can be disabled independen
 - Show state on devnet:
   - `admin-cli info`
 - Initialize the bridge:
-  - `admin-cli initialize --waln-mint <WALN_MINT> --admin1 <PUBKEY1> --admin2 <PUBKEY2> --admin3 <PUBKEY3> --enable-threshold 2 --bridge-authority <BRIDGE_AUTH> --min-bridge-amount 1000000000`
+  - `admin-cli initialize --waln-mint <WALN_MINT> --admin1 <PUBKEY1> --admin2 <PUBKEY2> --admin3 <PUBKEY3> --enable-threshold 2 --bridge-authority <BRIDGE_AUTH> --min-bridge-amount 1000000000 --per-tx-cap-mint 10000000000000 --per-tx-cap-burn 10000000000000`
 - Pause minting (any admin):
   - `admin-cli disable --target mint`
 - Pause burning (any admin):

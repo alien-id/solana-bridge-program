@@ -57,6 +57,7 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     );
     println!("Order Count:           {}", derive_order_count(&config));
     println!("Current Page:          {}", config.current_page);
+    println!("Config Timelock:       {} s", config.config_timelock_secs);
 
     println!("\n--- Balances ---");
     println!(

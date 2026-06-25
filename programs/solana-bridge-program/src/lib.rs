@@ -8,7 +8,20 @@ pub mod instructions;
 
 use instructions::*;
 
-declare_id!("7gDJ56S4S1FTj2JHAwoGRbcgYeBQc1BiPAfK5KpQqcTz");
+declare_id!("ALNxxwxd2McX728T7dFkpuvowFsA1BWvg39x7byfqeHK");
+
+#[cfg(not(feature = "no-entrypoint"))]
+use solana_security_txt::security_txt;
+
+#[cfg(not(feature = "no-entrypoint"))]
+security_txt! {
+    name: "WALN Bridge Program",
+    project_url: "https://alien.org/",
+    contacts: "email:aliensol@eti.gg, twitter:@alienorg",
+    policy: "https://alien.org/sol-security-policy",
+    preferred_languages: "en",
+    source_code: "https://github.com/alien-id/enclaved-bridge"
+}
 
 #[program]
 pub mod solana_bridge_program {
