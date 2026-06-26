@@ -244,7 +244,7 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
 
     if let Some(threshold) = params.enable_threshold {
         require!(
-            threshold >= 2 && threshold <= NUM_ADMINS as u8,
+            threshold > 2 && threshold <= NUM_ADMINS as u8,
             BridgeError::InvalidThreshold
         );
     }

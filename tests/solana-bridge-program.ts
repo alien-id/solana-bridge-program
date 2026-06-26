@@ -125,6 +125,8 @@ describe("solana-bridge-program", () => {
   const admin1 = Keypair.generate();
   const admin2 = Keypair.generate();
   const admin3 = Keypair.generate();
+  const admin4 = Keypair.generate();
+  const admin5 = Keypair.generate();
   const bridgeAuthority = Keypair.generate();
   const recipient = Keypair.generate();
   const outsider = Keypair.generate();
@@ -150,7 +152,7 @@ describe("solana-bridge-program", () => {
   let oraclePublicKey: PublicKey;
   let credentialAuthority: any;
 
-  const ENABLE_THRESHOLD = 2;
+  const ENABLE_THRESHOLD = 3;
 
   before(async () => {
     await Promise.all([
@@ -158,6 +160,8 @@ describe("solana-bridge-program", () => {
       airdrop(connection, admin1.publicKey),
       airdrop(connection, admin2.publicKey),
       airdrop(connection, admin3.publicKey),
+      airdrop(connection, admin4.publicKey),
+      airdrop(connection, admin5.publicKey),
       airdrop(connection, bridgeAuthority.publicKey),
       airdrop(connection, recipient.publicKey),
       airdrop(connection, outsider.publicKey),
@@ -443,6 +447,11 @@ describe("solana-bridge-program", () => {
       .accountsPartial({ admin: admin2.publicKey })
       .signers([admin2])
       .rpc(CONFIRMED_TX_OPTS);
+    await program.methods
+      .voteEnable({ mint: {} })
+      .accountsPartial({ admin: admin3.publicKey })
+      .signers([admin3])
+      .rpc(CONFIRMED_TX_OPTS);
   }
 
   async function disableMint() {
@@ -506,6 +515,7 @@ describe("solana-bridge-program", () => {
   ) {
     await voteConfig(admin1, params);
     await voteConfig(admin2, params);
+    await voteConfig(admin3, params);
     const cfg = await program.account.bridgeConfig.fetch(bridgeConfigPda);
     if (cfg.pendingConfigEta.isZero()) return;
     await executeWhenReady(admin1, params);
@@ -597,7 +607,7 @@ describe("solana-bridge-program", () => {
     it("creates BridgeConfig with both pause flags false and the mint rate limiter set", async () => {
       const txSig = await program.methods
         .initialize({
-          admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey],
+          admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey, admin4.publicKey, admin5.publicKey],
           enableThreshold: ENABLE_THRESHOLD,
           bridgeAuthority: bridgeAuthority.publicKey,
           minBridgeAmount: MIN_BRIDGE_AMOUNT,
@@ -670,7 +680,7 @@ describe("solana-bridge-program", () => {
       try {
         await program.methods
           .initialize({
-            admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey],
+            admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey, admin4.publicKey, admin5.publicKey],
             enableThreshold: ENABLE_THRESHOLD,
             bridgeAuthority: bridgeAuthority.publicKey,
             minBridgeAmount: MIN_BRIDGE_AMOUNT,
@@ -707,8 +717,8 @@ describe("solana-bridge-program", () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.mintPaused, "mint is paused");
       assert.isFalse(config.burnPaused, "burn remains unpaused");
-      assert.deepEqual(config.enableMintVotes, [false, false, false]);
-      assert.deepEqual(config.configVotes, [false, false, false]);
+      assert.deepEqual(config.enableMintVotes, [false, false, false, false, false]);
+      assert.deepEqual(config.configVotes, [false, false, false, false, false]);
     });
 
     it("pausing burn sets burnPaused and resets enableBurnVotes, mint unaffected", async () => {
@@ -721,12 +731,12 @@ describe("solana-bridge-program", () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.mintPaused, "mint still paused");
       assert.isTrue(config.burnPaused, "burn is now paused");
-      assert.deepEqual(config.enableBurnVotes, [false, false, false]);
+      assert.deepEqual(config.enableBurnVotes, [false, false, false, false, false]);
     });
   });
 
   describe("vote_enable", () => {
-    it("1 mint vote is not enough to reach threshold=2", async () => {
+    it("1 mint vote is not enough to reach threshold=3", async () => {
       await program.methods
         .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin1.publicKey })
@@ -735,7 +745,7 @@ describe("solana-bridge-program", () => {
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.mintPaused, "still paused after 1 vote");
-      assert.deepEqual(config.enableMintVotes, [true, false, false]);
+      assert.deepEqual(config.enableMintVotes, [true, false, false, false, false]);
     });
 
     it("fails when the same admin votes twice for mint", async () => {
@@ -751,7 +761,7 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("2nd mint vote reaches threshold and unpauses mint, resets mint votes", async () => {
+    it("2nd mint vote is not enough to reach threshold=3", async () => {
       await program.methods
         .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin2.publicKey })
@@ -759,11 +769,23 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-      assert.isFalse(config.mintPaused, "mint is unpaused");
-      assert.deepEqual(config.enableMintVotes, [false, false, false]);
+      assert.isTrue(config.mintPaused, "still paused after 2 votes");
+      assert.deepEqual(config.enableMintVotes, [true, true, false, false, false]);
     });
 
-    it("1 burn vote is not enough to reach threshold=2", async () => {
+    it("3rd mint vote reaches threshold and unpauses mint, resets mint votes", async () => {
+      await program.methods
+        .voteEnable({ mint: {} })
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.mintPaused, "mint is unpaused");
+      assert.deepEqual(config.enableMintVotes, [false, false, false, false, false]);
+    });
+
+    it("1 burn vote is not enough to reach threshold=3", async () => {
       await program.methods
         .voteEnable({ burn: {} })
         .accountsPartial({ admin: admin1.publicKey })
@@ -772,7 +794,7 @@ describe("solana-bridge-program", () => {
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.burnPaused, "burn still paused after 1 vote");
-      assert.deepEqual(config.enableBurnVotes, [true, false, false]);
+      assert.deepEqual(config.enableBurnVotes, [true, false, false, false, false]);
     });
 
     it("fails when the same admin votes twice for burn", async () => {
@@ -788,7 +810,7 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("2nd burn vote reaches threshold and unpauses burn, mint unaffected", async () => {
+    it("2nd burn vote is not enough to reach threshold=3", async () => {
       await program.methods
         .voteEnable({ burn: {} })
         .accountsPartial({ admin: admin2.publicKey })
@@ -796,9 +818,21 @@ describe("solana-bridge-program", () => {
         .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.burnPaused, "burn still paused after 2 votes");
+      assert.deepEqual(config.enableBurnVotes, [true, true, false, false, false]);
+    });
+
+    it("3rd burn vote reaches threshold and unpauses burn, mint unaffected", async () => {
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.burnPaused, "burn is unpaused");
       assert.isFalse(config.mintPaused, "mint remains unpaused");
-      assert.deepEqual(config.enableBurnVotes, [false, false, false]);
+      assert.deepEqual(config.enableBurnVotes, [false, false, false, false, false]);
     });
 
     it("fails for a non-admin signer", async () => {
@@ -1140,7 +1174,7 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("1 vote does not apply the change (threshold=2)", async () => {
+    it("1 vote does not apply the change (threshold=3)", async () => {
       const configBefore = await program.account.bridgeConfig.fetch(
         bridgeConfigPda
       );
@@ -1155,7 +1189,7 @@ describe("solana-bridge-program", () => {
         config.bridgeAuthority.equals(configBefore.bridgeAuthority),
         "bridgeAuthority unchanged after 1 vote"
       );
-      assert.deepEqual(config.configVotes, [true, false, false]);
+      assert.deepEqual(config.configVotes, [true, false, false, false, false]);
     });
 
     it("fails when the same admin votes twice for config", async () => {
@@ -1170,12 +1204,28 @@ describe("solana-bridge-program", () => {
       }
     });
 
-    it("2nd vote queues the rotation; execute applies it and emits BridgeAuthorityRotated", async () => {
+    it("2nd vote does not yet reach threshold=3", async () => {
       const rotateParams = {
         ...baseParams,
         bridgeAuthority: newBridgeAuthority.publicKey,
       };
       await voteConfig(admin2, rotateParams);
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(
+        config.bridgeAuthority.equals(bridgeAuthority.publicKey),
+        "bridgeAuthority unchanged after 2 votes"
+      );
+      assert.isTrue(config.pendingConfigEta.isZero(), "not queued yet");
+      assert.deepEqual(config.configVotes, [true, true, false, false, false]);
+    });
+
+    it("3rd vote queues the rotation; execute applies it and emits BridgeAuthorityRotated", async () => {
+      const rotateParams = {
+        ...baseParams,
+        bridgeAuthority: newBridgeAuthority.publicKey,
+      };
+      await voteConfig(admin3, rotateParams);
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(
@@ -1183,7 +1233,7 @@ describe("solana-bridge-program", () => {
         "rotation not applied yet (queued behind timelock)"
       );
       assert.isFalse(config.pendingConfigEta.isZero(), "rotation queued with eta");
-      assert.deepEqual(config.configVotes, [false, false, false]);
+      assert.deepEqual(config.configVotes, [false, false, false, false, false]);
 
       const execSig = await executeConfig(admin1, rotateParams);
 
@@ -1218,9 +1268,14 @@ describe("solana-bridge-program", () => {
         ...baseParams,
         replaceAdmin: { index: 2, newPubkey: admin1.publicKey },
       });
+      await voteConfig(admin2, {
+        ...baseParams,
+        replaceAdmin: { index: 2, newPubkey: admin1.publicKey },
+      });
 
       try {
-        await voteConfig(admin2, {
+        // admin3 is at index 2 (the replaced slot) — use admin4 to avoid ReplacedAdminCannotVote
+        await voteConfig(admin4, {
           ...baseParams,
           replaceAdmin: { index: 2, newPubkey: admin1.publicKey },
         });
@@ -1234,11 +1289,16 @@ describe("solana-bridge-program", () => {
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(
         config.configVotes,
-        [false, false, false],
+        [false, false, false, false, false],
         "votes cleared after cleanup"
       );
     });
@@ -1265,7 +1325,7 @@ describe("solana-bridge-program", () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(
         config.configVotes,
-        [false, false, false],
+        [false, false, false, false, false],
         "votes cleared after cleanup"
       );
     });
@@ -1278,9 +1338,14 @@ describe("solana-bridge-program", () => {
         ...baseParams,
         replaceAdmin: { index: 2, newPubkey: currentAuthority },
       });
+      await voteConfig(admin2, {
+        ...baseParams,
+        replaceAdmin: { index: 2, newPubkey: currentAuthority },
+      });
 
       try {
-        await voteConfig(admin2, {
+        // admin3 is at index 2 (the replaced slot) — use admin4 to avoid ReplacedAdminCannotVote
+        await voteConfig(admin4, {
           ...baseParams,
           replaceAdmin: { index: 2, newPubkey: currentAuthority },
         });
@@ -1294,13 +1359,18 @@ describe("solana-bridge-program", () => {
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
 
       const configAfter = await program.account.bridgeConfig.fetch(
         bridgeConfigPda
       );
       assert.deepEqual(
         configAfter.configVotes,
-        [false, false, false],
+        [false, false, false, false, false],
         "votes cleared after cleanup"
       );
     });
@@ -1313,9 +1383,10 @@ describe("solana-bridge-program", () => {
       };
 
       await voteConfig(admin1, params);
+      await voteConfig(admin2, params);
 
       try {
-        await voteConfig(admin2, params);
+        await voteConfig(admin3, params);
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
@@ -1326,11 +1397,16 @@ describe("solana-bridge-program", () => {
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(
         config.configVotes,
-        [false, false, false],
+        [false, false, false, false, false],
         "votes cleared after cleanup"
       );
     });
@@ -1369,7 +1445,7 @@ describe("solana-bridge-program", () => {
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(
         config.configVotes,
-        [false, false, false],
+        [false, false, false, false, false],
         "pre-condition: no pending votes"
       );
 
@@ -1391,7 +1467,7 @@ describe("solana-bridge-program", () => {
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(
         config.configVotes,
-        [true, false, false],
+        [true, false, false, false, false],
         "vote recorded before revoke"
       );
 
@@ -1404,7 +1480,7 @@ describe("solana-bridge-program", () => {
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.deepEqual(
         config.configVotes,
-        [false, false, false],
+        [false, false, false, false, false],
         "vote cleared after revoke"
       );
     });
@@ -1471,6 +1547,11 @@ describe("solana-bridge-program", () => {
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
         .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
+        .rpc();
 
       const after = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(after.burnPaused, "burn is unpaused");
@@ -1518,6 +1599,11 @@ describe("solana-bridge-program", () => {
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
         .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
+        .rpc();
     });
   });
 
@@ -1558,6 +1644,7 @@ describe("solana-bridge-program", () => {
       const cap = new BN(1_000_000);
       await voteConfig(admin1, { ...baseParams, perTxCapMint: cap });
       await voteConfig(admin2, { ...baseParams, perTxCapMint: cap });
+      await voteConfig(admin3, { ...baseParams, perTxCapMint: cap });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.equal(config.perTxCapMint.toString(), cap.toString());
@@ -1589,9 +1676,10 @@ describe("solana-bridge-program", () => {
     it("rejects a governance vote that sets the per-tx mint cap to 0", async () => {
       const params = { ...baseParams, perTxCapMint: new BN(0) };
       await voteConfig(admin1, params);
+      await voteConfig(admin2, params);
 
       try {
-        await voteConfig(admin2, params);
+        await voteConfig(admin3, params);
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidParam");
@@ -1601,6 +1689,11 @@ describe("solana-bridge-program", () => {
         .revokeConfigVote()
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
+        .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
         .rpc();
     });
 
@@ -1614,6 +1707,11 @@ describe("solana-bridge-program", () => {
         mintRatePeriodSlots: PERIOD,
       });
       await voteConfig(admin2, {
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRatePeriodSlots: PERIOD,
+      });
+      await voteConfig(admin3, {
         ...baseParams,
         mintRateLimit: LIMIT,
         mintRatePeriodSlots: PERIOD,
@@ -1684,9 +1782,10 @@ describe("solana-bridge-program", () => {
         mintRatePeriodSlots: new BN(20),
       };
       await voteConfig(admin1, zeroParams);
+      await voteConfig(admin2, zeroParams);
 
       try {
-        await voteConfig(admin2, zeroParams);
+        await voteConfig(admin3, zeroParams);
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
@@ -1696,6 +1795,11 @@ describe("solana-bridge-program", () => {
         .revokeConfigVote()
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
+        .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
         .rpc();
 
       await governConfig({
@@ -1708,29 +1812,14 @@ describe("solana-bridge-program", () => {
       assert.equal(config.mintRate.limit.toString(), PER_TX_CAP.toString());
     });
 
-    it("migrate_v3 on an already-current account fails with AlreadyMigrated", async () => {
-      try {
-        await program.methods
-          .migrateV3()
-          .accountsPartial({
-            deployer: deployer.publicKey,
-            bridgeConfig: bridgeConfigPda,
-          })
-          .signers([deployer])
-          .rpc();
-        assert.fail("should have thrown");
-      } catch (e: any) {
-        expect(e.error?.errorCode?.code).to.equal("AlreadyMigrated");
-      }
-    });
   });
 
   describe("stop / resume cycle", () => {
     it("stop → resume → stop → resume leaves mint unpaused with clean votes", async () => {
       const assertMintVotesClear = async () => {
         const c = await program.account.bridgeConfig.fetch(bridgeConfigPda);
-        assert.deepEqual(c.enableMintVotes, [false, false, false]);
-        assert.deepEqual(c.configVotes, [false, false, false]);
+        assert.deepEqual(c.enableMintVotes, [false, false, false, false, false]);
+        assert.deepEqual(c.configVotes, [false, false, false, false, false]);
       };
 
       const initial = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -1748,7 +1837,7 @@ describe("solana-bridge-program", () => {
         .rpc();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.mintPaused, "cycle 1: 1 vote not enough");
-      assert.deepEqual(config.enableMintVotes, [true, false, false]);
+      assert.deepEqual(config.enableMintVotes, [true, false, false, false, false]);
 
       try {
         await program.methods
@@ -1767,7 +1856,7 @@ describe("solana-bridge-program", () => {
       );
       assert.deepEqual(
         config.enableMintVotes,
-        [true, false, false],
+        [true, false, false, false, false],
         "vote unchanged after rejected disable"
       );
 
@@ -1775,6 +1864,15 @@ describe("solana-bridge-program", () => {
         .voteEnable({ mint: {} })
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
+        .rpc();
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.mintPaused, "cycle 1: 2 votes not enough for threshold=3");
+      assert.deepEqual(config.enableMintVotes, [true, true, false, false, false]);
+
+      await program.methods
+        .voteEnable({ mint: {} })
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
         .rpc();
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.mintPaused, "cycle 1: mint re-enabled");
@@ -1936,6 +2034,11 @@ describe("solana-bridge-program", () => {
         .voteEnable({ burn: {} })
         .accountsPartial({ admin: admin2.publicKey })
         .signers([admin2])
+        .rpc();
+      await program.methods
+        .voteEnable({ burn: {} })
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
         .rpc();
     });
 
@@ -2971,6 +3074,7 @@ describe("solana-bridge-program", () => {
       const cap = new BN(1_000_000);
       await voteConfig(admin1, { ...baseParams, perTxCapBurn: cap });
       await voteConfig(admin2, { ...baseParams, perTxCapBurn: cap });
+      await voteConfig(admin3, { ...baseParams, perTxCapBurn: cap });
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.equal(config.perTxCapBurn.toString(), cap.toString());
@@ -2992,9 +3096,10 @@ describe("solana-bridge-program", () => {
     it("rejects a governance vote that sets the per-tx burn cap to 0", async () => {
       const params = { ...baseParams, perTxCapBurn: new BN(0) };
       await voteConfig(admin1, params);
+      await voteConfig(admin2, params);
 
       try {
-        await voteConfig(admin2, params);
+        await voteConfig(admin3, params);
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidParam");
@@ -3005,6 +3110,11 @@ describe("solana-bridge-program", () => {
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
         .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
     });
 
     it("rejects a governance vote that sets the burn rate limit to 0 (InvalidRateLimitConfig)", async () => {
@@ -3014,9 +3124,10 @@ describe("solana-bridge-program", () => {
         burnRatePeriodSlots: new BN(20),
       };
       await voteConfig(admin1, zeroParams);
+      await voteConfig(admin2, zeroParams);
 
       try {
-        await voteConfig(admin2, zeroParams);
+        await voteConfig(admin3, zeroParams);
         assert.fail("should have thrown");
       } catch (e: any) {
         expect(e.error?.errorCode?.code).to.equal("InvalidRateLimitConfig");
@@ -3026,6 +3137,11 @@ describe("solana-bridge-program", () => {
         .revokeConfigVote()
         .accountsPartial({ admin: admin1.publicKey })
         .signers([admin1])
+        .rpc();
+      await program.methods
+        .revokeConfigVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
         .rpc();
     });
 
@@ -3113,6 +3229,7 @@ describe("solana-bridge-program", () => {
       const raiseParams = { ...baseParams, perTxCapMint: PER_TX_CAP };
       await voteConfig(admin1, raiseParams);
       await voteConfig(admin2, raiseParams);
+      await voteConfig(admin3, raiseParams);
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.pendingConfigEta.isZero(), "raise is queued");
@@ -3138,6 +3255,7 @@ describe("solana-bridge-program", () => {
       const raiseParams = { ...baseParams, perTxCapMint: PER_TX_CAP };
       await voteConfig(admin1, raiseParams);
       await voteConfig(admin2, raiseParams);
+      await voteConfig(admin3, raiseParams);
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.pendingConfigEta.isZero(), "queued");
@@ -3153,6 +3271,7 @@ describe("solana-bridge-program", () => {
       const raiseParams = { ...baseParams, perTxCapMint: PER_TX_CAP };
       await voteConfig(admin1, raiseParams);
       await voteConfig(admin2, raiseParams);
+      await voteConfig(admin3, raiseParams);
 
       try {
         await voteConfig(admin1, { ...baseParams, minBridgeAmount: new BN(2) });
@@ -3168,6 +3287,7 @@ describe("solana-bridge-program", () => {
       const params = { ...baseParams, configTimelockSecs: 5 };
       await voteConfig(admin1, params);
       await voteConfig(admin2, params);
+      await voteConfig(admin3, params);
 
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.pendingConfigEta.isZero());

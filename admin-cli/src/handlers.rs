@@ -376,27 +376,6 @@ pub fn handle_revoke_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> 
     Ok(())
 }
 
-pub fn handle_migrate_v3(program: &Program<Arc<Keypair>>) -> Result<()> {
-    let program_id = program.id();
-    let (bridge_config, _) = get_bridge_config_address(&program_id);
-
-    println!("Migrating bridge config to the unified limits layout (fail-closed until caps set)...");
-    println!("  Bridge Config: {}", bridge_config);
-
-    let tx = program
-        .request()
-        .accounts(solana_bridge_program::accounts::MigrateV3 {
-            deployer: program.payer(),
-            bridge_config,
-            system_program: system_program::ID,
-        })
-        .args(solana_bridge_program::instruction::MigrateV3 {})
-        .send()?;
-
-    println!("Transaction successful: {}", tx);
-    Ok(())
-}
-
 pub fn handle_replace_bridge_authority(
     program: &Program<Arc<Keypair>>,
     bridge_authority: Pubkey,

@@ -1,6 +1,6 @@
 use admin_cli::handlers::{
     handle_bridge, handle_disable, handle_info, handle_order_info,
-    handle_initialize, handle_migrate_v3, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
     handle_execute_config, handle_cancel_config,
 };
@@ -49,6 +49,10 @@ enum Commands {
         admin2: String,
         #[arg(long)]
         admin3: String,
+        #[arg(long)]
+        admin4: String,
+        #[arg(long)]
+        admin5: String,
         #[arg(long)]
         enable_threshold: u8,
         #[arg(long)]
@@ -162,7 +166,6 @@ enum Commands {
         #[arg(long)]
         order_id: u64,
     },
-    MigrateV3,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -235,6 +238,8 @@ fn main() -> Result<()> {
             admin1,
             admin2,
             admin3,
+            admin4,
+            admin5,
             enable_threshold,
             bridge_authority,
             min_bridge_amount,
@@ -258,13 +263,19 @@ fn main() -> Result<()> {
             let admin3 = admin3
                 .parse::<Pubkey>()
                 .map_err(|e| anyhow!("Invalid admin3: {}", e))?;
+            let admin4 = admin4
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid admin4: {}", e))?;
+            let admin5 = admin5
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid admin5: {}", e))?;
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()
                 .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))?;
             handle_initialize(
                 &program,
                 waln_mint,
-                [admin1, admin2, admin3],
+                [admin1, admin2, admin3, admin4, admin5],
                 enable_threshold,
                 bridge_authority,
                 min_bridge_amount,
@@ -391,7 +402,6 @@ fn main() -> Result<()> {
             handle_bridge(&program, amount, addr, caller)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
-        Commands::MigrateV3 => handle_migrate_v3(&program)?,
     }
 
     Ok(())

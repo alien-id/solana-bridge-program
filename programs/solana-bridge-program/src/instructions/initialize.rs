@@ -53,7 +53,7 @@ pub struct Initialize<'info> {
 
 pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()> {
     require!(
-        params.enable_threshold >= 2 && params.enable_threshold <= NUM_ADMINS as u8,
+        params.enable_threshold > 2 && params.enable_threshold <= NUM_ADMINS as u8,
         BridgeError::InvalidThreshold
     );
 

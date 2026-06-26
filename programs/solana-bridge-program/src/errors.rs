@@ -6,7 +6,7 @@ pub enum BridgeError {
     BridgeNotActive,
     #[msg("Unauthorized: signer is not a valid admin")]
     NotAdmin,
-    #[msg("Invalid enable threshold: must be between 1 and NUM_ADMINS")]
+    #[msg("Invalid enable threshold: must be greater than 2 and at most NUM_ADMINS")]
     InvalidThreshold,
     #[msg("Arithmetic overflow")]
     Overflow,
