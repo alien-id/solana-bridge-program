@@ -50,8 +50,6 @@ pub enum BridgeError {
     ReplacedAdminCannotVote,
     #[msg("Invalid admin index")]
     InvalidAdminIndex,
-    #[msg("Migration already applied: account is already at the expected size")]
-    AlreadyMigrated,
     #[msg("Amount exceeds the maximum allowed per transaction")]
     PerTxCapExceeded,
     #[msg("Config timelock has not elapsed yet")]
@@ -66,4 +64,6 @@ pub enum BridgeError {
     InvalidOrderPage,
     #[msg("page_hint must equal the page where this order lands (or one page behind)")]
     InvalidPageHint,
+    #[msg("Proposed observer address does not match previous votes")]
+    ObserverVoteMismatch,
 }

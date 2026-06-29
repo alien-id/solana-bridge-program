@@ -21,7 +21,8 @@ pub fn handler(ctx: Context<Disable>, target: PauseTarget) -> Result<()> {
     let admin_key = ctx.accounts.admin.key();
 
     let is_admin = config.admins.iter().any(|a| a == &admin_key);
-    require!(is_admin, BridgeError::NotAdmin);
+    let is_observer = config.observer != Pubkey::default() && config.observer == admin_key;
+    require!(is_admin || is_observer, BridgeError::NotAdmin);
 
     match target {
         PauseTarget::Mint => {

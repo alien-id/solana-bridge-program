@@ -3306,4 +3306,147 @@ describe("solana-bridge-program", () => {
       assert.equal(config.configTimelockSecs, 5);
     });
   });
+
+  describe("vote_set_observer", () => {
+    const newObserver = Keypair.generate();
+    const anotherObserver = Keypair.generate();
+
+    it("fails for a non-admin signer", async () => {
+      try {
+        await program.methods
+          .voteSetObserver(newObserver.publicKey)
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+    });
+
+    it("rejects zero pubkey as observer", async () => {
+      try {
+        await program.methods
+          .voteSetObserver(PublicKey.default)
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("InvalidPubkey");
+      }
+    });
+
+    it("1 vote does not apply the change (threshold=3)", async () => {
+      const configBefore = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      const observerBefore = configBefore.observer;
+
+      await program.methods
+        .voteSetObserver(newObserver.publicKey)
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.observer.equals(observerBefore), "observer unchanged after 1 vote");
+      assert.isTrue(config.pendingObserver.equals(newObserver.publicKey), "pending_observer set");
+      assert.deepEqual(config.observerVotes, [true, false, false, false, false]);
+    });
+
+    it("fails when the same admin votes twice", async () => {
+      try {
+        await program.methods
+          .voteSetObserver(newObserver.publicKey)
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("AlreadyVoted");
+      }
+    });
+
+    it("ObserverVoteMismatch — admin proposes a different address than the pending vote", async () => {
+      try {
+        await program.methods
+          .voteSetObserver(anotherObserver.publicKey)
+          .accountsPartial({ admin: admin2.publicKey })
+          .signers([admin2])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("ObserverVoteMismatch");
+      }
+    });
+
+    it("2nd vote does not yet reach threshold=3", async () => {
+      await program.methods
+        .voteSetObserver(newObserver.publicKey)
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.pendingObserver.equals(newObserver.publicKey), "pending_observer unchanged");
+      assert.isTrue(config.observer.equals(PublicKey.default), "observer not yet applied");
+      assert.deepEqual(config.observerVotes, [true, true, false, false, false]);
+    });
+
+    it("3rd vote reaches threshold — applies observer, clears votes, emits ObserverSet", async () => {
+      const sig = await program.methods
+        .voteSetObserver(newObserver.publicKey)
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
+        .rpc(CONFIRMED_TX_OPTS);
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.observer.equals(newObserver.publicKey), "observer applied");
+      assert.isTrue(config.pendingObserver.equals(PublicKey.default), "pending_observer cleared");
+      assert.deepEqual(config.observerVotes, [false, false, false, false, false], "votes cleared");
+
+      let tx = null;
+      for (let i = 0; i < 10 && !tx; i++) {
+        tx = await connection.getTransaction(sig, {
+          commitment: "confirmed",
+          maxSupportedTransactionVersion: 0,
+        });
+        if (!tx) await new Promise((r) => setTimeout(r, 500));
+      }
+      const logs = tx?.meta?.logMessages ?? [];
+      let capturedEvent: any = null;
+      for (const log of logs) {
+        if (!log.startsWith("Program data: ")) continue;
+        const decoded = program.coder.events.decode(log.slice("Program data: ".length));
+        if (decoded?.name === "observerSet") {
+          capturedEvent = decoded.data;
+          break;
+        }
+      }
+      assert.isNotNull(capturedEvent, "ObserverSet event must appear in tx logs");
+      assert.isTrue(capturedEvent.newObserver.equals(newObserver.publicKey), "event.newObserver");
+      assert.isTrue(capturedEvent.actor.equals(admin3.publicKey), "event.actor");
+    });
+
+    it("observer can be rotated via a new vote round", async () => {
+      await program.methods
+        .voteSetObserver(anotherObserver.publicKey)
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteSetObserver(anotherObserver.publicKey)
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+      await program.methods
+        .voteSetObserver(anotherObserver.publicKey)
+        .accountsPartial({ admin: admin3.publicKey })
+        .signers([admin3])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.observer.equals(anotherObserver.publicKey), "observer rotated");
+      assert.deepEqual(config.observerVotes, [false, false, false, false, false]);
+    });
+  });
 });

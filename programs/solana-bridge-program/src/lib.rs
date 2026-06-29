@@ -63,4 +63,8 @@ pub mod solana_bridge_program {
         revoke_config_vote::handler(ctx)
     }
 
+    pub fn vote_set_observer(ctx: Context<VoteSetObserver>, new_observer: Pubkey) -> Result<()> {
+        vote_set_observer::handler(ctx, new_observer)
+    }
+
 }

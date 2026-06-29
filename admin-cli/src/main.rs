@@ -3,6 +3,7 @@ use admin_cli::handlers::{
     handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
     handle_execute_config, handle_cancel_config,
+    handle_vote_set_observer,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -165,6 +166,11 @@ enum Commands {
     OrderInfo {
         #[arg(long)]
         order_id: u64,
+    },
+    /// Vote to set a new observer address (requires enable_threshold votes)
+    VoteSetObserver {
+        #[arg(long)]
+        observer: String,
     },
 }
 
@@ -402,6 +408,12 @@ fn main() -> Result<()> {
             handle_bridge(&program, amount, addr, caller)?
         }
         Commands::OrderInfo { order_id } => handle_order_info(&program, order_id)?,
+        Commands::VoteSetObserver { observer } => {
+            let observer = observer
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid observer pubkey: {}", e))?;
+            handle_vote_set_observer(&program, observer)?
+        }
     }
 
     Ok(())

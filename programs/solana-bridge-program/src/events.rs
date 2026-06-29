@@ -66,3 +66,9 @@ pub struct ConfigQueued {
 pub struct ConfigCancelled {
     pub actor: Pubkey,
 }
+
+#[event]
+pub struct ObserverSet {
+    pub new_observer: Pubkey,
+    pub actor: Pubkey,
+}

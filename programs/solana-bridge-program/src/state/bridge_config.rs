@@ -40,4 +40,10 @@ pub struct BridgeConfig {
     /// where the next order lands. Decoupled from `total_orders` so a future
     /// entry-size (capacity) change only affects pages created afterwards.
     pub current_page: u64,
+    /// Off-chain observer address that monitors bridge activity.
+    pub observer: Pubkey,
+    /// Observer address proposed in the current multisig vote round.
+    pub pending_observer: Pubkey,
+    /// Per-admin votes for the pending observer change.
+    pub observer_votes: [bool; NUM_ADMINS],
 }

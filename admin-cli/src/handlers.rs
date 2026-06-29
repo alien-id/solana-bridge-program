@@ -99,6 +99,25 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         if config.burn_rate.limit == 0 { "  [disabled]" } else { "" },
     );
 
+    println!("\n--- Observer ---");
+    if config.observer != Pubkey::default() {
+        println!("Observer:              {}", config.observer);
+    } else {
+        println!("Observer:              (not set)");
+    }
+    if config.pending_observer != Pubkey::default() {
+        println!("Pending Observer:      {}", config.pending_observer);
+        let votes: Vec<String> = config.admins.iter().zip(config.observer_votes.iter())
+            .enumerate()
+            .filter(|(_, (_, &voted))| voted)
+            .map(|(i, (pk, _))| format!("  admin[{}] {}", i, pk))
+            .collect();
+        println!("Observer Votes ({}/{}):", votes.len(), config.enable_threshold);
+        for v in &votes { println!("{}", v); }
+    } else {
+        println!("Pending Observer:      none");
+    }
+
     println!("\n--- Pending Config Vote ---");
     if config.pending_config_hash != [0u8; 32] {
         let hash_hex: String = config.pending_config_hash.iter().map(|b| format!("{:02x}", b)).collect();
@@ -581,6 +600,29 @@ pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Resu
     );
     println!("Alien Address:         {}", hex::encode(entry.alien_address));
 
+    Ok(())
+}
+
+pub fn handle_vote_set_observer(
+    program: &Program<Arc<Keypair>>,
+    new_observer: Pubkey,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Voting to set observer...");
+    println!("  New observer:         {}", new_observer);
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteSetObserver {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::VoteSetObserver { new_observer })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
     Ok(())
 }
 
