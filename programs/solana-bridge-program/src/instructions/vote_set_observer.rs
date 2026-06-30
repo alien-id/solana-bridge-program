@@ -1,8 +1,8 @@
-use anchor_lang::prelude::*;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::events::ObserverSet;
 use crate::state::BridgeConfig;
+use anchor_lang::prelude::*;
 
 #[derive(Accounts)]
 pub struct VoteSetObserver<'info> {
@@ -26,7 +26,10 @@ pub fn handler(ctx: Context<VoteSetObserver>, new_observer: Pubkey) -> Result<()
         .position(|a| a == &admin_key)
         .ok_or(BridgeError::NotAdmin)?;
 
-    require!(new_observer != Pubkey::default(), BridgeError::InvalidPubkey);
+    require!(
+        new_observer != Pubkey::default(),
+        BridgeError::InvalidPubkey
+    );
 
     let votes_before = config.observer_votes.iter().filter(|&&v| v).count();
     if votes_before == 0 {
@@ -38,7 +41,10 @@ pub fn handler(ctx: Context<VoteSetObserver>, new_observer: Pubkey) -> Result<()
         );
     }
 
-    require!(!config.observer_votes[admin_index], BridgeError::AlreadyVoted);
+    require!(
+        !config.observer_votes[admin_index],
+        BridgeError::AlreadyVoted
+    );
     config.observer_votes[admin_index] = true;
 
     let vote_count = config.observer_votes.iter().filter(|&&v| v).count();
@@ -46,7 +52,10 @@ pub fn handler(ctx: Context<VoteSetObserver>, new_observer: Pubkey) -> Result<()
         config.observer = new_observer;
         config.observer_votes = [false; NUM_ADMINS];
         config.pending_observer = Pubkey::default();
-        emit!(ObserverSet { new_observer, actor: admin_key });
+        emit!(ObserverSet {
+            new_observer,
+            actor: admin_key
+        });
     }
 
     Ok(())

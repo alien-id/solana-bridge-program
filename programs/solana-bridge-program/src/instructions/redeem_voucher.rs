@@ -1,16 +1,16 @@
+use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, VOUCHER_SEED};
+use crate::errors::BridgeError;
+use crate::events::VoucherRedeemed;
+use crate::state::{BridgeConfig, VoucherRecord};
 use anchor_lang::prelude::*;
-use solana_sha256_hasher::hashv;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_lang::solana_program::sysvar::instructions::{
     load_current_index_checked, load_instruction_at_checked,
 };
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MINT_AUTHORITY_SEED, VOUCHER_SEED};
-use crate::errors::BridgeError;
-use crate::events::VoucherRedeemed;
-use crate::state::{BridgeConfig, VoucherRecord};
+use anchor_spl::token_interface::{spl_token_2022, Mint, TokenAccount};
+use solana_sha256_hasher::hashv;
 
 #[derive(Accounts)]
 #[instruction(voucher_id: [u8; 32], amount: u64, recipient: Pubkey)]
@@ -94,28 +94,37 @@ fn verify_ed25519_ix(
 
     require!(data.len() >= 16, BridgeError::InvalidVoucherSignature);
 
-    let sig_offset = u16::from_le_bytes([data[2],  data[3]])  as usize;
-    let sig_ix_idx = u16::from_le_bytes([data[4],  data[5]]);
-    let pk_offset  = u16::from_le_bytes([data[6],  data[7]])  as usize;
-    let pk_ix_idx  = u16::from_le_bytes([data[8],  data[9]]);
+    let sig_offset = u16::from_le_bytes([data[2], data[3]]) as usize;
+    let sig_ix_idx = u16::from_le_bytes([data[4], data[5]]);
+    let pk_offset = u16::from_le_bytes([data[6], data[7]]) as usize;
+    let pk_ix_idx = u16::from_le_bytes([data[8], data[9]]);
     let msg_offset = u16::from_le_bytes([data[10], data[11]]) as usize;
-    let msg_size   = u16::from_le_bytes([data[12], data[13]]) as usize;
+    let msg_size = u16::from_le_bytes([data[12], data[13]]) as usize;
     let msg_ix_idx = u16::from_le_bytes([data[14], data[15]]);
 
     require!(sig_ix_idx == u16::MAX, BridgeError::InvalidVoucherSignature);
-    require!(pk_ix_idx  == u16::MAX, BridgeError::InvalidVoucherSignature);
+    require!(pk_ix_idx == u16::MAX, BridgeError::InvalidVoucherSignature);
     require!(msg_ix_idx == u16::MAX, BridgeError::InvalidVoucherSignature);
 
     require!(
-        data.len() >= sig_offset.checked_add(64).ok_or(BridgeError::InvalidVoucherSignature)?,
+        data.len()
+            >= sig_offset
+                .checked_add(64)
+                .ok_or(BridgeError::InvalidVoucherSignature)?,
         BridgeError::InvalidVoucherSignature
     );
     require!(
-        data.len() >= pk_offset.checked_add(32).ok_or(BridgeError::InvalidVoucherSignature)?,
+        data.len()
+            >= pk_offset
+                .checked_add(32)
+                .ok_or(BridgeError::InvalidVoucherSignature)?,
         BridgeError::InvalidVoucherSignature
     );
     require!(
-        data.len() >= msg_offset.checked_add(msg_size).ok_or(BridgeError::InvalidVoucherSignature)?,
+        data.len()
+            >= msg_offset
+                .checked_add(msg_size)
+                .ok_or(BridgeError::InvalidVoucherSignature)?,
         BridgeError::InvalidVoucherSignature
     );
 
@@ -169,7 +178,8 @@ pub fn handler(
 
     if config.supply_check_enabled {
         let on_chain_supply = ctx.accounts.waln_mint.supply;
-        let expected_supply = config.total_minted_waln
+        let expected_supply = config
+            .total_minted_waln
             .checked_sub(config.total_burned)
             .ok_or(BridgeError::Overflow)?;
         // Over-supply means tokens exist that this bridge never minted — a genuine
@@ -210,7 +220,8 @@ pub fn handler(
         &ctx.accounts.mint_authority.key(),
         &[],
         amount,
-    ).map_err(|_| error!(BridgeError::CpiError))?;
+    )
+    .map_err(|_| error!(BridgeError::CpiError))?;
     invoke_signed(
         &ix,
         &[

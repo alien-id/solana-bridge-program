@@ -1,7 +1,7 @@
-use anchor_lang::prelude::*;
 use crate::constants::BRIDGE_CONFIG_SEED;
 use crate::errors::BridgeError;
 use crate::state::BridgeConfig;
+use anchor_lang::prelude::*;
 
 #[derive(Accounts)]
 pub struct RevokeConfigVote<'info> {

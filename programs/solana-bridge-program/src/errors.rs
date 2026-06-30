@@ -66,4 +66,10 @@ pub enum BridgeError {
     InvalidPageHint,
     #[msg("Proposed observer address does not match previous votes")]
     ObserverVoteMismatch,
+    #[msg("Proposed mint authority does not match previous votes")]
+    MintAuthorityVoteMismatch,
+    #[msg("Mint authority transfer is already queued; execute or cancel it first")]
+    TransferAlreadyQueued,
+    #[msg("No mint authority transfer is queued for execution")]
+    NoPendingTransfer,
 }

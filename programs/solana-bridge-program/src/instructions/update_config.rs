@@ -1,9 +1,9 @@
-use anchor_lang::prelude::*;
-use solana_sha256_hasher::hashv;
 use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::events::{AdminReplaced, BridgeAuthorityRotated, ConfigCancelled, ConfigQueued};
 use crate::state::BridgeConfig;
+use anchor_lang::prelude::*;
+use solana_sha256_hasher::hashv;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct ReplaceAdmin {
@@ -41,7 +41,9 @@ pub struct VoteUpdateConfig<'info> {
 
 fn compute_params_hash(params: &UpdateConfigParams) -> Result<[u8; 32]> {
     let mut buf = Vec::new();
-    params.serialize(&mut buf).map_err(|_| error!(BridgeError::Overflow))?;
+    params
+        .serialize(&mut buf)
+        .map_err(|_| error!(BridgeError::Overflow))?;
     Ok(hashv(&[&buf]).to_bytes())
 }
 
@@ -142,7 +144,10 @@ fn validate_params(config: &BridgeConfig, params: &UpdateConfigParams) -> Result
             Some(r) if i == r.index as usize => r.new_pubkey,
             _ => *admin,
         };
-        require!(resulting != new_authority, BridgeError::AdminIsBridgeAuthority);
+        require!(
+            resulting != new_authority,
+            BridgeError::AdminIsBridgeAuthority
+        );
     }
     Ok(())
 }
@@ -255,7 +260,10 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
         require!(min_bridge_amount > 0, BridgeError::InvalidParam);
     }
     if let Some(replace) = &params.replace_admin {
-        require!(replace.new_pubkey != Pubkey::default(), BridgeError::InvalidPubkey);
+        require!(
+            replace.new_pubkey != Pubkey::default(),
+            BridgeError::InvalidPubkey
+        );
     }
     if let Some(s) = params.config_timelock_secs {
         require!(s <= MAX_TIMELOCK_SECS, BridgeError::TimelockExceedsMax);
@@ -284,7 +292,9 @@ pub fn handler(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Re
                 .checked_add(i64::from(config.config_timelock_secs))
                 .ok_or(BridgeError::Overflow)?;
             config.config_votes = [false; NUM_ADMINS];
-            emit!(ConfigQueued { eta: config.pending_config_eta });
+            emit!(ConfigQueued {
+                eta: config.pending_config_eta
+            });
         } else {
             apply_config(config, &params)?;
             config.config_votes = [false; NUM_ADMINS];

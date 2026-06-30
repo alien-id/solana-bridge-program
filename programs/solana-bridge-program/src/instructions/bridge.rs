@@ -1,15 +1,15 @@
-use anchor_lang::prelude::*;
-use anchor_lang::solana_program::program::invoke;
-use anchor_lang::system_program::{self, Allocate, Assign, CreateAccount, Transfer};
-use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{Mint, TokenAccount, spl_token_2022};
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS, ORDER_PAGE_SEED};
 use crate::errors::BridgeError;
 use crate::events::{BridgeOrderCreated, SupplyMismatchPaused};
 use crate::state::{
-    BridgeConfig, OrderEntry, ENTRY_VERSION, PAGE_LEN, read_capacity, read_count, write_count,
-    write_header,
+    read_capacity, read_count, write_count, write_header, BridgeConfig, OrderEntry, ENTRY_VERSION,
+    PAGE_LEN,
 };
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program::invoke;
+use anchor_lang::system_program::{self, Allocate, Assign, CreateAccount, Transfer};
+use anchor_spl::token_2022::Token2022;
+use anchor_spl::token_interface::{spl_token_2022, Mint, TokenAccount};
 
 #[derive(Accounts)]
 #[instruction(amount: u64, alien_address: [u8; 16], page_hint: u64)]
@@ -67,7 +67,12 @@ pub struct Bridge<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], page_hint: u64) -> Result<()> {
+pub fn handler(
+    ctx: Context<Bridge<'_>>,
+    amount: u64,
+    alien_address: [u8; 16],
+    page_hint: u64,
+) -> Result<()> {
     require!(alien_address != [0u8; 16], BridgeError::InvalidPubkey);
 
     let config = &mut ctx.accounts.bridge_config;
@@ -82,7 +87,10 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
         amount
     };
 
-    require!(amount >= config.min_bridge_amount, BridgeError::AmountBelowMinimum);
+    require!(
+        amount >= config.min_bridge_amount,
+        BridgeError::AmountBelowMinimum
+    );
 
     require!(
         config.per_tx_cap_burn > 0 && amount <= config.per_tx_cap_burn,
@@ -96,7 +104,10 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
     // below, this is now only a unique id / running statistic — it no longer
     // dictates which page or offset the order lands on.
     let order_id = config.total_orders;
-    config.total_orders = config.total_orders.checked_add(1).ok_or(BridgeError::Overflow)?;
+    config.total_orders = config
+        .total_orders
+        .checked_add(1)
+        .ok_or(BridgeError::Overflow)?;
 
     // Positioning is driven by config.current_page plus each page's self-described
     // header (count / capacity), NOT by order_id / PAGE_CAPACITY. A future entry-size
@@ -107,7 +118,9 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
     // read and execution the active page may have filled and rolled forward by one,
     // so we accept current_page == page_hint or page_hint + 1 and select the matching
     // pre-declared account. checked_add keeps page_hint == u64::MAX panic-free.
-    let hint_hi = page_hint.checked_add(1).ok_or(BridgeError::InvalidPageHint)?;
+    let hint_hi = page_hint
+        .checked_add(1)
+        .ok_or(BridgeError::InvalidPageHint)?;
     let current_page = config.current_page;
     require!(
         current_page == page_hint || current_page == hint_hi,
@@ -119,14 +132,27 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     // Resolve the account backing config.current_page.
     let (cur_ai, cur_bump) = if current_page == page_hint {
-        (ctx.accounts.order_page_lo.to_account_info(), ctx.bumps.order_page_lo)
+        (
+            ctx.accounts.order_page_lo.to_account_info(),
+            ctx.bumps.order_page_lo,
+        )
     } else {
-        (ctx.accounts.order_page_hi.to_account_info(), ctx.bumps.order_page_hi)
+        (
+            ctx.accounts.order_page_hi.to_account_info(),
+            ctx.bumps.order_page_hi,
+        )
     };
 
     // Create the active page lazily, then read its self-described fill state.
     if cur_ai.data_is_empty() {
-        create_page(&cur_ai, &caller_ai, &system_ai, current_page, cur_bump, ctx.program_id)?;
+        create_page(
+            &cur_ai,
+            &caller_ai,
+            &system_ai,
+            current_page,
+            cur_bump,
+            ctx.program_id,
+        )?;
     }
     let (cur_count, cur_capacity) = {
         let data = cur_ai.try_borrow_data()?;
@@ -150,7 +176,14 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
         let next_page = current_page.checked_add(1).ok_or(BridgeError::Overflow)?; // == hint_hi
 
         if next_ai.data_is_empty() {
-            create_page(&next_ai, &caller_ai, &system_ai, next_page, next_bump, ctx.program_id)?;
+            create_page(
+                &next_ai,
+                &caller_ai,
+                &system_ai,
+                next_page,
+                next_bump,
+                ctx.program_id,
+            )?;
         }
         let next_offset = {
             let data = next_ai.try_borrow_data()?;
@@ -168,7 +201,11 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
     // Append the entry at the page's own current count and bump that count.
     {
         let mut data = target_ai.try_borrow_mut_data()?;
-        let entry = OrderEntry { version: ENTRY_VERSION, amount, alien_address };
+        let entry = OrderEntry {
+            version: ENTRY_VERSION,
+            amount,
+            alien_address,
+        };
         entry
             .encode_into(&mut data, target_offset as usize)
             .map_err(|_| error!(BridgeError::InvalidOrderPage))?;
@@ -184,7 +221,8 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
         &[],
         amount,
         ctx.accounts.waln_mint.decimals,
-    ).map_err(|_| error!(BridgeError::CpiError))?;
+    )
+    .map_err(|_| error!(BridgeError::CpiError))?;
 
     invoke(
         &ix,
@@ -199,10 +237,14 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
 
     let on_chain_supply = ctx.accounts.waln_mint.supply;
     let config = &mut ctx.accounts.bridge_config;
-    config.total_burned = config.total_burned.checked_add(amount).ok_or(BridgeError::Overflow)?;
+    config.total_burned = config
+        .total_burned
+        .checked_add(amount)
+        .ok_or(BridgeError::Overflow)?;
 
     if config.supply_check_enabled {
-        let expected_supply = config.total_minted_waln
+        let expected_supply = config
+            .total_minted_waln
             .checked_sub(config.total_burned)
             .ok_or(BridgeError::Overflow)?;
 
@@ -219,7 +261,10 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
             // The user's burn + order entry are legitimate and stay committed.
             config.mint_paused = true;
             config.enable_mint_votes = [false; NUM_ADMINS];
-            emit!(SupplyMismatchPaused { on_chain_supply, expected_supply });
+            emit!(SupplyMismatchPaused {
+                on_chain_supply,
+                expected_supply
+            });
         }
     }
 

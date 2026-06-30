@@ -1,14 +1,17 @@
-use crate::utils::{get_bridge_config_address, get_mint_authority_address, get_order_page_address, get_voucher_address};
+use crate::utils::{
+    get_bridge_config_address, get_mint_auth_proposal_address, get_mint_authority_address,
+    get_order_page_address, get_voucher_address,
+};
+use anchor_client::solana_sdk::signature::Keypair;
 use anchor_client::{solana_sdk::pubkey::Pubkey, Program};
 use anchor_lang::solana_program::system_program;
 use anyhow::{anyhow, Result};
 use solana_bridge_program::{
     constants::NUM_ADMINS,
-    instructions::update_config::{UpdateConfigParams, ReplaceAdmin},
-    state::{BridgeConfig, OrderEntry, PauseTarget, read_count},
+    instructions::update_config::{ReplaceAdmin, UpdateConfigParams},
+    state::{read_count, BridgeConfig, MintAuthorityProposal, OrderEntry, PauseTarget},
 };
 use std::sync::Arc;
-use anchor_client::solana_sdk::signature::Keypair;
 
 fn derive_order_count(config: &BridgeConfig) -> u64 {
     config.total_orders
@@ -34,7 +37,14 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     println!("Bridge Authority:      {}", config.bridge_authority);
     println!("Mint Paused:           {}", config.mint_paused);
     println!("Burn Paused:           {}", config.burn_paused);
-    println!("Supply Check:          {}", if config.supply_check_enabled { "enabled" } else { "disabled" });
+    println!(
+        "Supply Check:          {}",
+        if config.supply_check_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        }
+    );
 
     println!("\n--- Admins ---");
     for (i, admin) in config.admins.iter().enumerate() {
@@ -49,7 +59,10 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     }
 
     println!("\n--- Config ---");
-    println!("Enable Threshold:      {}/{}", config.enable_threshold, NUM_ADMINS);
+    println!(
+        "Enable Threshold:      {}/{}",
+        config.enable_threshold, NUM_ADMINS
+    );
     println!(
         "Min Bridge Amount:     {} ({:.6} WALN)",
         config.min_bridge_amount,
@@ -76,27 +89,51 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
         "Per-Tx Cap Mint:       {} ({:.6} WALN){}",
         config.per_tx_cap_mint,
         config.per_tx_cap_mint as f64 / 1e9,
-        if config.per_tx_cap_mint == 0 { "  [BLOCKED]" } else { "" },
+        if config.per_tx_cap_mint == 0 {
+            "  [BLOCKED]"
+        } else {
+            ""
+        },
     );
     println!(
         "Per-Tx Cap Burn:       {} ({:.6} WALN){}",
         config.per_tx_cap_burn,
         config.per_tx_cap_burn as f64 / 1e9,
-        if config.per_tx_cap_burn == 0 { "  [BLOCKED]" } else { "" },
+        if config.per_tx_cap_burn == 0 {
+            "  [BLOCKED]"
+        } else {
+            ""
+        },
     );
 
     println!("\n--- Rate Limiters (token buckets) ---");
     println!(
         "Mint: limit {} ({:.6} WALN) / {} slots, remaining {} ({:.6} WALN), last_slot {}{}",
-        config.mint_rate.limit, config.mint_rate.limit as f64 / 1e9, config.mint_rate.period_slots,
-        config.mint_rate.remaining, config.mint_rate.remaining as f64 / 1e9, config.mint_rate.last_slot,
-        if config.mint_rate.limit == 0 { "  [disabled]" } else { "" },
+        config.mint_rate.limit,
+        config.mint_rate.limit as f64 / 1e9,
+        config.mint_rate.period_slots,
+        config.mint_rate.remaining,
+        config.mint_rate.remaining as f64 / 1e9,
+        config.mint_rate.last_slot,
+        if config.mint_rate.limit == 0 {
+            "  [disabled]"
+        } else {
+            ""
+        },
     );
     println!(
         "Burn: limit {} ({:.6} WALN) / {} slots, remaining {} ({:.6} WALN), last_slot {}{}",
-        config.burn_rate.limit, config.burn_rate.limit as f64 / 1e9, config.burn_rate.period_slots,
-        config.burn_rate.remaining, config.burn_rate.remaining as f64 / 1e9, config.burn_rate.last_slot,
-        if config.burn_rate.limit == 0 { "  [disabled]" } else { "" },
+        config.burn_rate.limit,
+        config.burn_rate.limit as f64 / 1e9,
+        config.burn_rate.period_slots,
+        config.burn_rate.remaining,
+        config.burn_rate.remaining as f64 / 1e9,
+        config.burn_rate.last_slot,
+        if config.burn_rate.limit == 0 {
+            "  [disabled]"
+        } else {
+            ""
+        },
     );
 
     println!("\n--- Observer ---");
@@ -107,23 +144,67 @@ pub fn handle_info(program: &Program<Arc<Keypair>>) -> Result<()> {
     }
     if config.pending_observer != Pubkey::default() {
         println!("Pending Observer:      {}", config.pending_observer);
-        let votes: Vec<String> = config.admins.iter().zip(config.observer_votes.iter())
+        let votes: Vec<String> = config
+            .admins
+            .iter()
+            .zip(config.observer_votes.iter())
             .enumerate()
             .filter(|(_, (_, &voted))| voted)
             .map(|(i, (pk, _))| format!("  admin[{}] {}", i, pk))
             .collect();
-        println!("Observer Votes ({}/{}):", votes.len(), config.enable_threshold);
-        for v in &votes { println!("{}", v); }
+        println!(
+            "Observer Votes ({}/{}):",
+            votes.len(),
+            config.enable_threshold
+        );
+        for v in &votes {
+            println!("{}", v);
+        }
     } else {
         println!("Pending Observer:      none");
     }
 
     println!("\n--- Pending Config Vote ---");
     if config.pending_config_hash != [0u8; 32] {
-        let hash_hex: String = config.pending_config_hash.iter().map(|b| format!("{:02x}", b)).collect();
+        let hash_hex: String = config
+            .pending_config_hash
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
         println!("Pending Config Hash:   {}", hash_hex);
     } else {
         println!("Pending Config Hash:   none");
+    }
+
+    println!("\n--- Mint Authority Transfer ---");
+    let (proposal_pubkey, _) = get_mint_auth_proposal_address(&program_id);
+    match program.account::<MintAuthorityProposal>(proposal_pubkey) {
+        Ok(proposal) => {
+            println!("Proposal Account:      {}", proposal_pubkey);
+            println!("New Mint Authority:    {}", proposal.new_authority);
+            let votes: Vec<String> = config
+                .admins
+                .iter()
+                .zip(proposal.votes.iter())
+                .enumerate()
+                .filter(|(_, (_, &voted))| voted)
+                .map(|(i, (pk, _))| format!("  admin[{}] {}", i, pk))
+                .collect();
+            println!(
+                "Transfer Votes ({}/{}):",
+                votes.len(),
+                config.enable_threshold
+            );
+            for v in &votes {
+                println!("{}", v);
+            }
+            if proposal.eta != 0 {
+                println!("Status:                queued (eta unix {})", proposal.eta);
+            } else {
+                println!("Status:                collecting votes");
+            }
+        }
+        Err(_) => println!("Proposal:              none"),
     }
 
     Ok(())
@@ -153,7 +234,10 @@ pub fn handle_initialize(
     for (i, admin) in admins.iter().enumerate() {
         println!("  Admin {}:              {}", i + 1, admin);
     }
-    println!("  Enable Threshold:     {}/{}", enable_threshold, NUM_ADMINS);
+    println!(
+        "  Enable Threshold:     {}/{}",
+        enable_threshold, NUM_ADMINS
+    );
     println!("  Bridge Authority:     {}", bridge_authority);
     println!(
         "  Min Bridge Amount:    {} ({:.6} WALN)",
@@ -340,15 +424,20 @@ pub fn handle_redeem_voucher(
         .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
 
     let waln_mint = config.waln_mint;
-    let recipient_token_account = anchor_spl::associated_token::get_associated_token_address_with_program_id(
-        &recipient,
-        &waln_mint,
-        &anchor_spl::token_2022::ID,
-    );
+    let recipient_token_account =
+        anchor_spl::associated_token::get_associated_token_address_with_program_id(
+            &recipient,
+            &waln_mint,
+            &anchor_spl::token_2022::ID,
+        );
 
     println!("Redeeming voucher {}...", hex::encode(voucher_id));
     println!("  Recipient:            {}", recipient);
-    println!("  Amount:               {} ({:.6} WALN)", amount, amount as f64 / 1e9);
+    println!(
+        "  Amount:               {} ({:.6} WALN)",
+        amount,
+        amount as f64 / 1e9
+    );
 
     let tx = program
         .request()
@@ -452,7 +541,11 @@ fn build_config_params(
     let replace_admin = match (replace_admin_index, replace_admin_pubkey) {
         (Some(index), Some(new_pubkey)) => Some(ReplaceAdmin { index, new_pubkey }),
         (None, None) => None,
-        _ => return Err(anyhow!("Both --replace-admin-index and --replace-admin-pubkey must be provided together")),
+        _ => {
+            return Err(anyhow!(
+                "Both --replace-admin-index and --replace-admin-pubkey must be provided together"
+            ))
+        }
     };
 
     Ok(UpdateConfigParams {
@@ -566,14 +659,14 @@ pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Resu
     let mut base = 0u64;
     let (page_pubkey, offset, data) = loop {
         let (page_pubkey, _) = get_order_page_address(&program_id, page_index);
-        let data = rpc
-            .get_account_data(&page_pubkey)
-            .map_err(|_| anyhow!(
+        let data = rpc.get_account_data(&page_pubkey).map_err(|_| {
+            anyhow!(
                 "Order page {} not found at {} while locating order {}.",
                 page_index,
                 page_pubkey,
                 order_id
-            ))?;
+            )
+        })?;
         let count = read_count(&data)
             .map_err(|e| anyhow!("Order page {} has a bad header: {:?}", page_index, e))?
             as u64;
@@ -584,8 +677,14 @@ pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Resu
         page_index += 1;
     };
 
-    let entry = OrderEntry::decode_from(&data, offset)
-        .map_err(|e| anyhow!("Failed to decode order {} (page {}): {:?}", order_id, page_index, e))?;
+    let entry = OrderEntry::decode_from(&data, offset).map_err(|e| {
+        anyhow!(
+            "Failed to decode order {} (page {}): {:?}",
+            order_id,
+            page_index,
+            e
+        )
+    })?;
 
     println!("\n=== Bridge Order #{} ===\n", order_id);
     println!("Order ID:              {}", order_id);
@@ -598,7 +697,10 @@ pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Resu
         entry.amount,
         entry.amount as f64 / 1e9
     );
-    println!("Alien Address:         {}", hex::encode(entry.alien_address));
+    println!(
+        "Alien Address:         {}",
+        hex::encode(entry.alien_address)
+    );
 
     Ok(())
 }
@@ -620,6 +722,109 @@ pub fn handle_vote_set_observer(
             bridge_config,
         })
         .args(solana_bridge_program::instruction::VoteSetObserver { new_observer })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_vote_transfer_mint_authority(
+    program: &Program<Arc<Keypair>>,
+    new_authority: Pubkey,
+) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+    let (proposal, _) = get_mint_auth_proposal_address(&program_id);
+
+    println!("Voting to transfer the WALN mint authority...");
+    println!("  New mint authority:   {}", new_authority);
+    println!("  Proposal account:     {}", proposal);
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteTransferMintAuthority {
+            admin: program.payer(),
+            bridge_config,
+            proposal,
+            system_program: system_program::ID,
+        })
+        .args(solana_bridge_program::instruction::VoteTransferMintAuthority { new_authority })
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_execute_transfer_mint_authority(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);
+    let (mint_authority, _) = get_mint_authority_address(&program_id);
+    let (proposal, _) = get_mint_auth_proposal_address(&program_id);
+
+    let config: BridgeConfig = program
+        .account::<BridgeConfig>(bridge_config_pubkey)
+        .map_err(|e| anyhow!("Failed to fetch bridge config: {}", e))?;
+    let proposal_state: MintAuthorityProposal = program
+        .account::<MintAuthorityProposal>(proposal)
+        .map_err(|_| anyhow!(
+            "No mint authority transfer proposal found at {}. Vote first with `vote-transfer-mint-authority`.",
+            proposal
+        ))?;
+
+    println!("Executing the queued mint authority transfer...");
+    println!("  New mint authority:   {}", proposal_state.new_authority);
+    println!("  WALN mint:            {}", config.waln_mint);
+    println!("  Rent refund to:       {}", proposal_state.payer);
+    println!("  WARNING: this is irreversible; the program can no longer mint afterwards.");
+
+    let tx = program
+        .request()
+        .accounts(
+            solana_bridge_program::accounts::ExecuteTransferMintAuthority {
+                admin: program.payer(),
+                bridge_config: bridge_config_pubkey,
+                proposal,
+                payer: proposal_state.payer,
+                waln_mint: config.waln_mint,
+                mint_authority,
+                token_program: anchor_spl::token_2022::ID,
+            },
+        )
+        .args(solana_bridge_program::instruction::ExecuteTransferMintAuthority {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
+pub fn handle_cancel_transfer_mint_authority(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+    let (proposal, _) = get_mint_auth_proposal_address(&program_id);
+
+    let proposal_state: MintAuthorityProposal = program
+        .account::<MintAuthorityProposal>(proposal)
+        .map_err(|_| {
+            anyhow!(
+                "No mint authority transfer proposal found at {} to cancel.",
+                proposal
+            )
+        })?;
+
+    println!("Cancelling the mint authority transfer proposal...");
+    println!("  Rent refund to:       {}", proposal_state.payer);
+
+    let tx = program
+        .request()
+        .accounts(
+            solana_bridge_program::accounts::CancelTransferMintAuthority {
+                admin: program.payer(),
+                bridge_config,
+                proposal,
+                payer: proposal_state.payer,
+            },
+        )
+        .args(solana_bridge_program::instruction::CancelTransferMintAuthority {})
         .send()?;
 
     println!("Transaction successful: {}", tx);
@@ -657,13 +862,24 @@ pub fn handle_bridge(
     let (order_page_lo, _) = get_order_page_address(&program_id, page_hint);
     let (order_page_hi, _) = get_order_page_address(&program_id, page_hint + 1);
 
-    println!("Bridging {} WALN ({} base units)...", amount as f64 / 1e9, amount);
+    println!(
+        "Bridging {} WALN ({} base units)...",
+        amount as f64 / 1e9,
+        amount
+    );
     println!("  Caller (fee payer):   {}", caller);
     println!("  User:                 {}", user);
     println!("  User ATA:             {}", user_token_account);
     println!("  Order ID (predicted): {}", total_orders);
-    println!("  Page hint:            {} (lo: {})", page_hint, order_page_lo);
-    println!("  Page hint+1:          {} (hi: {})", page_hint + 1, order_page_hi);
+    println!(
+        "  Page hint:            {} (lo: {})",
+        page_hint, order_page_lo
+    );
+    println!(
+        "  Page hint+1:          {} (hi: {})",
+        page_hint + 1,
+        order_page_hi
+    );
     println!("  Alien address:        {}", hex::encode(alien_address));
 
     let tx = program
@@ -679,10 +895,13 @@ pub fn handle_bridge(
             token_program: anchor_spl::token_2022::ID,
             system_program: system_program::ID,
         })
-        .args(solana_bridge_program::instruction::Bridge { amount, alien_address, page_hint })
+        .args(solana_bridge_program::instruction::Bridge {
+            amount,
+            alien_address,
+            page_hint,
+        })
         .send()?;
 
     println!("Transaction successful: {}", tx);
     Ok(())
 }
-

@@ -3,8 +3,8 @@ use anchor_lang::prelude::*;
 pub mod constants;
 pub mod errors;
 pub mod events;
-pub mod state;
 pub mod instructions;
+pub mod state;
 
 use instructions::*;
 
@@ -27,11 +27,19 @@ security_txt! {
 pub mod solana_bridge_program {
     use super::*;
 
-    pub fn initialize(ctx: Context<Initialize>, params: initialize::InitializeParams) -> Result<()> {
+    pub fn initialize(
+        ctx: Context<Initialize>,
+        params: initialize::InitializeParams,
+    ) -> Result<()> {
         initialize::handler(ctx, params)
     }
 
-    pub fn redeem_voucher(ctx: Context<RedeemVoucher>, voucher_id: [u8; 32], amount: u64, recipient: Pubkey) -> Result<()> {
+    pub fn redeem_voucher(
+        ctx: Context<RedeemVoucher>,
+        voucher_id: [u8; 32],
+        amount: u64,
+        recipient: Pubkey,
+    ) -> Result<()> {
         redeem_voucher::handler(ctx, voucher_id, amount, recipient)
     }
 
@@ -43,11 +51,17 @@ pub mod solana_bridge_program {
         vote_enable::handler(ctx, target)
     }
 
-    pub fn vote_update_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {
+    pub fn vote_update_config(
+        ctx: Context<VoteUpdateConfig>,
+        params: update_config::UpdateConfigParams,
+    ) -> Result<()> {
         update_config::handler(ctx, params)
     }
 
-    pub fn execute_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {
+    pub fn execute_config(
+        ctx: Context<VoteUpdateConfig>,
+        params: update_config::UpdateConfigParams,
+    ) -> Result<()> {
         update_config::execute_config(ctx, params)
     }
 
@@ -55,7 +69,12 @@ pub mod solana_bridge_program {
         update_config::cancel_config(ctx)
     }
 
-    pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], page_hint: u64) -> Result<()> {
+    pub fn bridge(
+        ctx: Context<Bridge<'_>>,
+        amount: u64,
+        alien_address: [u8; 16],
+        page_hint: u64,
+    ) -> Result<()> {
         bridge::handler(ctx, amount, alien_address, page_hint)
     }
 
@@ -67,4 +86,20 @@ pub mod solana_bridge_program {
         vote_set_observer::handler(ctx, new_observer)
     }
 
+    pub fn vote_transfer_mint_authority(
+        ctx: Context<VoteTransferMintAuthority>,
+        new_authority: Pubkey,
+    ) -> Result<()> {
+        transfer_mint_authority::vote(ctx, new_authority)
+    }
+
+    pub fn execute_transfer_mint_authority(
+        ctx: Context<ExecuteTransferMintAuthority>,
+    ) -> Result<()> {
+        transfer_mint_authority::execute(ctx)
+    }
+
+    pub fn cancel_transfer_mint_authority(ctx: Context<CancelTransferMintAuthority>) -> Result<()> {
+        transfer_mint_authority::cancel(ctx)
+    }
 }

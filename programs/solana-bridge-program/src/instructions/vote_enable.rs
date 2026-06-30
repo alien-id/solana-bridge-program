@@ -1,8 +1,8 @@
-use anchor_lang::prelude::*;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::{MintUnpaused, BurnUnpaused};
+use crate::events::{BurnUnpaused, MintUnpaused};
 use crate::state::{BridgeConfig, PauseTarget};
+use anchor_lang::prelude::*;
 
 #[derive(Accounts)]
 pub struct VoteEnable<'info> {
@@ -29,7 +29,10 @@ pub fn handler(ctx: Context<VoteEnable>, target: PauseTarget) -> Result<()> {
     match target {
         PauseTarget::Mint => {
             require!(config.mint_paused, BridgeError::NotPaused);
-            require!(!config.enable_mint_votes[admin_index], BridgeError::AlreadyVoted);
+            require!(
+                !config.enable_mint_votes[admin_index],
+                BridgeError::AlreadyVoted
+            );
             config.enable_mint_votes[admin_index] = true;
             let vote_count = config.enable_mint_votes.iter().filter(|&&v| v).count();
             if vote_count >= config.enable_threshold as usize {
@@ -40,7 +43,10 @@ pub fn handler(ctx: Context<VoteEnable>, target: PauseTarget) -> Result<()> {
         }
         PauseTarget::Burn => {
             require!(config.burn_paused, BridgeError::NotPaused);
-            require!(!config.enable_burn_votes[admin_index], BridgeError::AlreadyVoted);
+            require!(
+                !config.enable_burn_votes[admin_index],
+                BridgeError::AlreadyVoted
+            );
             config.enable_burn_votes[admin_index] = true;
             let vote_count = config.enable_burn_votes.iter().filter(|&&v| v).count();
             if vote_count >= config.enable_threshold as usize {

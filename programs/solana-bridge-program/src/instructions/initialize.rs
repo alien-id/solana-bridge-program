@@ -1,10 +1,10 @@
-use anchor_lang::prelude::*;
-use anchor_lang::solana_program::program::invoke;
-use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{Mint, spl_token_2022};
 use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::{BridgeConfig, RateLimit};
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program::invoke;
+use anchor_spl::token_2022::Token2022;
+use anchor_spl::token_interface::{spl_token_2022, Mint};
 
 #[derive(AnchorSerialize, AnchorDeserialize)]
 pub struct InitializeParams {
@@ -62,10 +62,7 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         BridgeError::InvalidPubkey
     );
 
-    require!(
-        params.min_bridge_amount > 0,
-        BridgeError::InvalidParam
-    );
+    require!(params.min_bridge_amount > 0, BridgeError::InvalidParam);
 
     require!(params.per_tx_cap_mint > 0, BridgeError::InvalidParam);
     require!(params.per_tx_cap_burn > 0, BridgeError::InvalidParam);
@@ -100,7 +97,10 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     );
 
     for i in 0..NUM_ADMINS {
-        require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
+        require!(
+            params.admins[i] != Pubkey::default(),
+            BridgeError::InvalidPubkey
+        );
         require!(
             params.admins[i] != params.bridge_authority,
             BridgeError::AdminIsBridgeAuthority
@@ -146,7 +146,8 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         spl_token_2022::instruction::AuthorityType::MintTokens,
         &ctx.accounts.deployer.key(),
         &[],
-    ).map_err(|_| error!(BridgeError::CpiError))?;
+    )
+    .map_err(|_| error!(BridgeError::CpiError))?;
     invoke(
         &ix,
         &[

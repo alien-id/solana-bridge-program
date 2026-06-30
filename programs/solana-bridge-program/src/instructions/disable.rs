@@ -1,8 +1,8 @@
-use anchor_lang::prelude::*;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::{MintPaused, BurnPaused};
+use crate::events::{BurnPaused, MintPaused};
 use crate::state::{BridgeConfig, PauseTarget};
+use anchor_lang::prelude::*;
 
 #[derive(Accounts)]
 pub struct Disable<'info> {

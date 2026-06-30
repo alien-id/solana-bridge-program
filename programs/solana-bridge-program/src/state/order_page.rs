@@ -167,9 +167,16 @@ fn encode_v0(e: &OrderEntry, out: &mut [u8]) {
 }
 
 fn decode_v0(buf: &[u8]) -> OrderEntry {
-    let amount =
-        u64::from_le_bytes(buf[ENTRY_AMOUNT_OFF..ENTRY_AMOUNT_OFF + 8].try_into().unwrap());
+    let amount = u64::from_le_bytes(
+        buf[ENTRY_AMOUNT_OFF..ENTRY_AMOUNT_OFF + 8]
+            .try_into()
+            .unwrap(),
+    );
     let mut alien_address = [0u8; 16];
     alien_address.copy_from_slice(&buf[ENTRY_ALIEN_OFF..ENTRY_ALIEN_OFF + 16]);
-    OrderEntry { version: 0, amount, alien_address }
+    OrderEntry {
+        version: 0,
+        amount,
+        alien_address,
+    }
 }

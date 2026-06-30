@@ -72,3 +72,20 @@ pub struct ObserverSet {
     pub new_observer: Pubkey,
     pub actor: Pubkey,
 }
+
+#[event]
+pub struct MintAuthorityTransferQueued {
+    pub new_authority: Pubkey,
+    pub eta: i64,
+}
+
+#[event]
+pub struct MintAuthorityTransferred {
+    pub new_authority: Pubkey,
+    pub actor: Pubkey,
+}
+
+#[event]
+pub struct MintAuthorityTransferCancelled {
+    pub actor: Pubkey,
+}

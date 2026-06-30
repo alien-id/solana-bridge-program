@@ -1,9 +1,9 @@
 use admin_cli::handlers::{
-    handle_bridge, handle_disable, handle_info, handle_order_info,
-    handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
-    handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
-    handle_execute_config, handle_cancel_config,
-    handle_vote_set_observer,
+    handle_bridge, handle_cancel_config, handle_cancel_transfer_mint_authority, handle_disable,
+    handle_execute_config, handle_execute_transfer_mint_authority, handle_info, handle_initialize,
+    handle_order_info, handle_redeem_voucher, handle_replace_bridge_authority,
+    handle_revoke_config_vote, handle_vote_enable, handle_vote_set_observer,
+    handle_vote_transfer_mint_authority, handle_vote_update_config,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -172,13 +172,25 @@ enum Commands {
         #[arg(long)]
         observer: String,
     },
+    /// Vote to transfer the WALN mint authority to a new address (requires enable_threshold votes, then timelock)
+    VoteTransferMintAuthority {
+        #[arg(long)]
+        new_authority: String,
+    },
+    /// Execute the queued mint authority transfer once the timelock has elapsed (IRREVERSIBLE)
+    ExecuteTransferMintAuthority,
+    /// Cancel the pending mint authority transfer proposal (any single admin)
+    CancelTransferMintAuthority,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
     match s.to_lowercase().as_str() {
         "mint" => Ok(PauseTarget::Mint),
         "burn" => Ok(PauseTarget::Burn),
-        _ => Err(format!("Invalid pause target '{}': must be 'mint' or 'burn'", s)),
+        _ => Err(format!(
+            "Invalid pause target '{}': must be 'mint' or 'burn'",
+            s
+        )),
     }
 }
 
@@ -194,7 +206,8 @@ fn get_program_client(
         let bytes = bs58::decode(content.trim())
             .into_vec()
             .map_err(|e| anyhow!("Failed to decode base58 keypair: {}", e))?;
-        Keypair::try_from(bytes.as_slice()).map_err(|e| anyhow!("Failed to parse keypair: {}", e))?
+        Keypair::try_from(bytes.as_slice())
+            .map_err(|e| anyhow!("Failed to parse keypair: {}", e))?
     } else {
         read_keypair_file(shellexpand::tilde(keypair_path).to_string())
             .map_err(|e| anyhow!("Failed to read keypair file: {}", e))?
@@ -312,10 +325,16 @@ fn main() -> Result<()> {
             config_timelock_secs,
         } => {
             let bridge_authority = bridge_authority
-                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
+                .map(|s| {
+                    s.parse::<Pubkey>()
+                        .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))
+                })
                 .transpose()?;
             let replace_admin_pubkey = replace_admin_pubkey
-                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e)))
+                .map(|s| {
+                    s.parse::<Pubkey>()
+                        .map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e))
+                })
                 .transpose()?;
 
             handle_vote_update_config(
@@ -340,8 +359,8 @@ fn main() -> Result<()> {
             amount,
             recipient,
         } => {
-            let voucher_id_bytes = hex::decode(&voucher_id)
-                .map_err(|e| anyhow!("Invalid voucher_id hex: {}", e))?;
+            let voucher_id_bytes =
+                hex::decode(&voucher_id).map_err(|e| anyhow!("Invalid voucher_id hex: {}", e))?;
             let voucher_id: [u8; 32] = voucher_id_bytes
                 .try_into()
                 .map_err(|_| anyhow!("voucher_id must be exactly 32 bytes (64 hex chars)"))?;
@@ -367,10 +386,16 @@ fn main() -> Result<()> {
             config_timelock_secs,
         } => {
             let bridge_authority = bridge_authority
-                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
+                .map(|s| {
+                    s.parse::<Pubkey>()
+                        .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))
+                })
                 .transpose()?;
             let replace_admin_pubkey = replace_admin_pubkey
-                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e)))
+                .map(|s| {
+                    s.parse::<Pubkey>()
+                        .map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e))
+                })
                 .transpose()?;
             handle_execute_config(
                 &program,
@@ -396,14 +421,21 @@ fn main() -> Result<()> {
                 .map_err(|e| anyhow!("Invalid bridge_authority: {}", e))?;
             handle_replace_bridge_authority(&program, bridge_authority)?
         }
-        Commands::Bridge { amount, alien_address, caller } => {
+        Commands::Bridge {
+            amount,
+            alien_address,
+            caller,
+        } => {
             let bytes = hex::decode(&alien_address)
                 .map_err(|e| anyhow!("Invalid alien_address hex: {}", e))?;
             let addr: [u8; 16] = bytes
                 .try_into()
                 .map_err(|_| anyhow!("alien_address must be exactly 16 bytes (32 hex chars)"))?;
             let caller = caller
-                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid caller: {}", e)))
+                .map(|s| {
+                    s.parse::<Pubkey>()
+                        .map_err(|e| anyhow!("Invalid caller: {}", e))
+                })
                 .transpose()?;
             handle_bridge(&program, amount, addr, caller)?
         }
@@ -414,6 +446,14 @@ fn main() -> Result<()> {
                 .map_err(|e| anyhow!("Invalid observer pubkey: {}", e))?;
             handle_vote_set_observer(&program, observer)?
         }
+        Commands::VoteTransferMintAuthority { new_authority } => {
+            let new_authority = new_authority
+                .parse::<Pubkey>()
+                .map_err(|e| anyhow!("Invalid new_authority pubkey: {}", e))?;
+            handle_vote_transfer_mint_authority(&program, new_authority)?
+        }
+        Commands::ExecuteTransferMintAuthority => handle_execute_transfer_mint_authority(&program)?,
+        Commands::CancelTransferMintAuthority => handle_cancel_transfer_mint_authority(&program)?,
     }
 
     Ok(())

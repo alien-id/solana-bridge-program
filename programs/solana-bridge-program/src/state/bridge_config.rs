@@ -1,6 +1,6 @@
-use anchor_lang::prelude::*;
 use crate::constants::NUM_ADMINS;
 use crate::state::RateLimit;
+use anchor_lang::prelude::*;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq)]
 pub enum PauseTarget {
