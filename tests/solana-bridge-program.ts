@@ -3449,4 +3449,149 @@ describe("solana-bridge-program", () => {
       assert.deepEqual(config.observerVotes, [false, false, false, false, false]);
     });
   });
+
+  describe("stale observer vote after admin replace", () => {
+    const baseConfigParams = {
+      enableThreshold: null,
+      bridgeAuthority: null,
+      mintRateLimit: null,
+      mintRatePeriodSlots: null,
+      burnRateLimit: null,
+      burnRatePeriodSlots: null,
+      perTxCapMint: null,
+      perTxCapBurn: null,
+      minBridgeAmount: null,
+      replaceAdmin: null,
+      supplyCheckEnabled: null,
+      configTimelockSecs: null,
+    };
+
+    it("clears the replaced admin's stale observer vote so it can't count toward threshold or block the successor", async () => {
+      const staleObserverCandidate = Keypair.generate();
+      const newAdmin5 = Keypair.generate();
+
+      await program.methods
+        .voteSetObserver(staleObserverCandidate.publicKey)
+        .accountsPartial({ admin: admin5.publicKey })
+        .signers([admin5])
+        .rpc();
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(
+        config.observerVotes,
+        [false, false, false, false, true],
+        "admin5's vote recorded at index 4"
+      );
+      assert.isTrue(config.pendingObserver.equals(staleObserverCandidate.publicKey));
+
+      await governConfig({
+        ...baseConfigParams,
+        replaceAdmin: { index: 4, newPubkey: newAdmin5.publicKey },
+      });
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.admins[4].equals(newAdmin5.publicKey), "admin5 slot replaced");
+      assert.deepEqual(
+        config.observerVotes,
+        [false, false, false, false, false],
+        "the replaced admin's stale observer vote must not survive the swap"
+      );
+      assert.isTrue(
+        config.pendingObserver.equals(PublicKey.default),
+        "pending_observer reset once its only vote was cleared"
+      );
+
+      await program.methods
+        .voteSetObserver(staleObserverCandidate.publicKey)
+        .accountsPartial({ admin: newAdmin5.publicKey })
+        .signers([newAdmin5])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(
+        config.observerVotes,
+        [false, false, false, false, true],
+        "successor's own vote recorded cleanly"
+      );
+
+      await program.methods
+        .clearOpenObserverVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+  });
+
+  describe("clear_open_observer_vote", () => {
+    it("NotAdmin — non-admin cannot clear an open observer vote", async () => {
+      try {
+        await program.methods
+          .clearOpenObserverVote()
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+    });
+
+    it("NoPendingObserverVote — nothing to clear when no votes are open", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.observerVotes, [false, false, false, false, false]);
+
+      try {
+        await program.methods
+          .clearOpenObserverVote()
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NoPendingObserverVote");
+      }
+    });
+
+    it("a non-participating admin can clear a pinned open round, unblocking an alternate nominee", async () => {
+      const pinned = Keypair.generate();
+      await program.methods
+        .voteSetObserver(pinned.publicKey)
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.observerVotes, [true, false, false, false, false]);
+
+      // admin4 disagrees with the pinned nominee; before this fix the only
+      // options were to endorse the same nominee or wait for admin1 to revoke.
+      await program.methods
+        .clearOpenObserverVote()
+        .accountsPartial({ admin: admin4.publicKey })
+        .signers([admin4])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.observerVotes, [false, false, false, false, false], "votes cleared");
+      assert.isTrue(config.pendingObserver.equals(PublicKey.default), "pending_observer cleared");
+
+      // a different nominee can now be voted on without ObserverVoteMismatch
+      const alt = Keypair.generate();
+      await program.methods
+        .voteSetObserver(alt.publicKey)
+        .accountsPartial({ admin: admin4.publicKey })
+        .signers([admin4])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.observerVotes, [false, false, false, true, false]);
+
+      // cleanup so later tests start from a clean slate
+      await program.methods
+        .clearOpenObserverVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+  });
 });

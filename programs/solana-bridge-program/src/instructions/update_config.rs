@@ -202,6 +202,12 @@ fn apply_config(config: &mut BridgeConfig, params: &UpdateConfigParams) -> Resul
         let idx = replace.index as usize;
         let old_pubkey = config.admins[idx];
         config.admins[idx] = replace.new_pubkey;
+        if config.observer_votes[idx] {
+            config.observer_votes[idx] = false;
+            if !config.observer_votes.iter().any(|&v| v) {
+                config.pending_observer = Pubkey::default();
+            }
+        }
         emit!(AdminReplaced {
             index: replace.index,
             old_pubkey,

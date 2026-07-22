@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::ObserverSet;
+use crate::events::{ObserverSet, ObserverVoteCleared};
 use crate::state::BridgeConfig;
 
 #[derive(Accounts)]
@@ -49,5 +49,24 @@ pub fn handler(ctx: Context<VoteSetObserver>, new_observer: Pubkey) -> Result<()
         emit!(ObserverSet { new_observer, actor: admin_key });
     }
 
+    Ok(())
+}
+
+pub fn clear_open_observer_vote(ctx: Context<VoteSetObserver>) -> Result<()> {
+    let config = &mut ctx.accounts.bridge_config;
+    let admin_key = ctx.accounts.admin.key();
+
+    require!(
+        config.admins.iter().any(|a| a == &admin_key),
+        BridgeError::NotAdmin
+    );
+    require!(
+        config.observer_votes.iter().any(|&v| v),
+        BridgeError::NoPendingObserverVote
+    );
+
+    config.observer_votes = [false; NUM_ADMINS];
+    config.pending_observer = Pubkey::default();
+    emit!(ObserverVoteCleared { actor: admin_key });
     Ok(())
 }

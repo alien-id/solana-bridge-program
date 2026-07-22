@@ -67,4 +67,8 @@ pub mod solana_bridge_program {
         vote_set_observer::handler(ctx, new_observer)
     }
 
+    pub fn clear_open_observer_vote(ctx: Context<VoteSetObserver>) -> Result<()> {
+        vote_set_observer::clear_open_observer_vote(ctx)
+    }
+
 }
