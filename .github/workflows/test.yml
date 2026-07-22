@@ -50,6 +50,6 @@ jobs:
       - name: Install yarn dependencies
         run: yarn install
       - name: Build
-        run: anchor build
+        run: anchor build -- --features localnet
       - name: Run tests
-        run: anchor test
+        run: anchor test --skip-build -- --features localnet

@@ -22,7 +22,7 @@ jobs:
         run: rustup default stable
 
       - name: Build program
-        run: anchor build --skip-lint
+        run: anchor build --skip-lint -- --features localnet
 
       - name: Attach .so to the release
         # The built program plus the vendored dependency .so (binaries/), so

@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
-use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, MINT_AUTHORITY_SEED, NUM_ADMINS};
+use crate::constants::{BRIDGE_CONFIG_SEED, DEPLOYER_PUBKEY, MAX_TIMELOCK_SECS, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::{BridgeConfig, RateLimit};
 
@@ -23,7 +23,7 @@ pub struct InitializeParams {
 
 #[derive(Accounts)]
 pub struct Initialize<'info> {
-    #[account(mut)]
+    #[account(mut, address = DEPLOYER_PUBKEY @ BridgeError::NotAdmin)]
     pub deployer: Signer<'info>,
 
     #[account(
