@@ -395,6 +395,25 @@ pub fn handle_revoke_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> 
     Ok(())
 }
 
+pub fn handle_revoke_observer_vote(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Revoking observer vote...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::RevokeObserverVote {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::RevokeObserverVote {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
 pub fn handle_replace_bridge_authority(
     program: &Program<Arc<Keypair>>,
     bridge_authority: Pubkey,

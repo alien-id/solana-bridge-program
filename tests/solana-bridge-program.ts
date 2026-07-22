@@ -3449,4 +3449,97 @@ describe("solana-bridge-program", () => {
       assert.deepEqual(config.observerVotes, [false, false, false, false, false]);
     });
   });
+
+  describe("revoke_observer_vote", () => {
+    const staleObserver = Keypair.generate();
+    const freshObserver = Keypair.generate();
+
+    it("NotAdmin — non-admin cannot revoke an observer vote", async () => {
+      try {
+        await program.methods
+          .revokeObserverVote()
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+    });
+
+    it("NotVoted — admin revokes without having voted", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(
+        config.observerVotes,
+        [false, false, false, false, false],
+        "pre-condition: no pending observer votes"
+      );
+
+      try {
+        await program.methods
+          .revokeObserverVote()
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotVoted");
+      }
+    });
+
+    it("revoking one of several votes decreases the count without clearing pending_observer", async () => {
+      await program.methods
+        .voteSetObserver(staleObserver.publicKey)
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+      await program.methods
+        .voteSetObserver(staleObserver.publicKey)
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      await program.methods
+        .revokeObserverVote()
+        .accountsPartial({ admin: admin2.publicKey })
+        .signers([admin2])
+        .rpc();
+
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(
+        config.pendingObserver.equals(staleObserver.publicKey),
+        "pending_observer unchanged while a vote remains"
+      );
+      assert.deepEqual(config.observerVotes, [true, false, false, false, false]);
+    });
+
+    it("abandoning the last vote clears pending_observer, unlocking a new candidate round", async () => {
+      await program.methods
+        .revokeObserverVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(
+        config.pendingObserver.equals(PublicKey.default),
+        "pending_observer cleared once no votes remain"
+      );
+      assert.deepEqual(config.observerVotes, [false, false, false, false, false]);
+      await program.methods
+        .voteSetObserver(freshObserver.publicKey)
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.pendingObserver.equals(freshObserver.publicKey));
+
+      await program.methods
+        .revokeObserverVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+  });
 });
