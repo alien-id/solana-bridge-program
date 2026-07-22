@@ -94,6 +94,11 @@ const CONFIRMED_TX_OPTS: anchor.web3.ConfirmOptions = {
   preflightCommitment: "confirmed",
 };
 
+function loadKeypair(path: string): Keypair {
+  const secret = JSON.parse(fs.readFileSync(path, "utf-8"));
+  return Keypair.fromSecretKey(Uint8Array.from(secret));
+}
+
 async function airdrop(
   connection: anchor.web3.Connection,
   pubkey: PublicKey,
@@ -121,7 +126,7 @@ describe("solana-bridge-program", () => {
   const connection = provider.connection;
   const admin = (provider.wallet as anchor.Wallet).payer;
 
-  const deployer = Keypair.generate();
+  const deployer = loadKeypair(`${__dirname}/../keys/localnet-deployer.json`);
   const admin1 = Keypair.generate();
   const admin2 = Keypair.generate();
   const admin3 = Keypair.generate();
@@ -604,6 +609,42 @@ describe("solana-bridge-program", () => {
   }
 
   describe("initialize", () => {
+    it("rejects front-running: an arbitrary signer cannot win the one-shot initialize", async () => {
+      try {
+        await program.methods
+          .initialize({
+            admins: [admin1.publicKey, admin2.publicKey, admin3.publicKey, admin4.publicKey, admin5.publicKey],
+            enableThreshold: ENABLE_THRESHOLD,
+            bridgeAuthority: bridgeAuthority.publicKey,
+            minBridgeAmount: MIN_BRIDGE_AMOUNT,
+            mintRateLimit: PER_TX_CAP,
+            mintRatePeriodSlots: new BN(216_000),
+            burnRateLimit: PER_TX_CAP,
+            burnRatePeriodSlots: new BN(216_000),
+            perTxCapMint: PER_TX_CAP,
+            perTxCapBurn: PER_TX_CAP,
+            configTimelockSecs: 0,
+          })
+          .accountsPartial({
+            deployer: outsider.publicKey,
+            walnMint,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e) {
+        const errText = e.toString();
+        expect(errText).to.match(/NotAdmin|0x1771|6001/);
+      }
+
+      const configInfo = await connection.getAccountInfo(bridgeConfigPda);
+      assert.isNull(
+        configInfo,
+        "bridge_config must not exist after a rejected front-run attempt"
+      );
+    });
+
     it("creates BridgeConfig with both pause flags false and the mint rate limiter set", async () => {
       const txSig = await program.methods
         .initialize({
