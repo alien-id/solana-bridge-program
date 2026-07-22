@@ -541,6 +541,25 @@ pub fn handle_cancel_config(program: &Program<Arc<Keypair>>) -> Result<()> {
     Ok(())
 }
 
+pub fn handle_clear_open_config_vote(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Clearing the open (not-yet-queued) config vote round...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteUpdateConfig {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::ClearOpenConfigVote {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
 pub fn handle_order_info(program: &Program<Arc<Keypair>>, order_id: u64) -> Result<()> {
     let program_id = program.id();
     let (bridge_config_pubkey, _) = get_bridge_config_address(&program_id);

@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use solana_sha256_hasher::hashv;
 use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, NUM_ADMINS};
 use crate::errors::BridgeError;
-use crate::events::{AdminReplaced, BridgeAuthorityRotated, ConfigCancelled, ConfigQueued};
+use crate::events::{AdminReplaced, BridgeAuthorityRotated, ConfigCancelled, ConfigQueued, ConfigVoteCleared};
 use crate::state::BridgeConfig;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -339,5 +339,29 @@ pub fn cancel_config(ctx: Context<VoteUpdateConfig>) -> Result<()> {
     config.pending_config_eta = 0;
     config.config_votes = [false; NUM_ADMINS];
     emit!(ConfigCancelled { actor: admin_key });
+    Ok(())
+}
+
+pub fn clear_open_config_vote(ctx: Context<VoteUpdateConfig>) -> Result<()> {
+    let config = &mut ctx.accounts.bridge_config;
+    let admin_key = ctx.accounts.admin.key();
+
+    require!(
+        config.admins.iter().any(|a| a == &admin_key),
+        BridgeError::NotAdmin
+    );
+   
+    require!(
+        config.pending_config_eta == 0,
+        BridgeError::ConfigAlreadyPending
+    );
+    require!(
+        config.config_votes.iter().any(|&v| v),
+        BridgeError::NoPendingConfig
+    );
+
+    config.config_votes = [false; NUM_ADMINS];
+    config.pending_config_hash = [0u8; 32];
+    emit!(ConfigVoteCleared { actor: admin_key });
     Ok(())
 }

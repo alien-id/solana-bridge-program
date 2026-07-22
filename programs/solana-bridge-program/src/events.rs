@@ -68,6 +68,11 @@ pub struct ConfigCancelled {
 }
 
 #[event]
+pub struct ConfigVoteCleared {
+    pub actor: Pubkey,
+}
+
+#[event]
 pub struct ObserverSet {
     pub new_observer: Pubkey,
     pub actor: Pubkey,
