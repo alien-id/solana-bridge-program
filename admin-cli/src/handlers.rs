@@ -522,11 +522,44 @@ pub fn handle_execute_config(
     Ok(())
 }
 
-pub fn handle_cancel_config(program: &Program<Arc<Keypair>>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub fn handle_cancel_config(
+    program: &Program<Arc<Keypair>>,
+    enable_threshold: Option<u8>,
+    bridge_authority: Option<Pubkey>,
+    replace_admin_index: Option<u8>,
+    replace_admin_pubkey: Option<Pubkey>,
+    mint_rate_limit: Option<u64>,
+    mint_rate_period_slots: Option<u64>,
+    burn_rate_limit: Option<u64>,
+    burn_rate_period_slots: Option<u64>,
+    per_tx_cap_mint: Option<u64>,
+    per_tx_cap_burn: Option<u64>,
+    min_bridge_amount: Option<u64>,
+    supply_check_enabled: Option<bool>,
+    config_timelock_secs: Option<u32>,
+) -> Result<()> {
     let program_id = program.id();
     let (bridge_config, _) = get_bridge_config_address(&program_id);
 
     println!("Cancelling the queued config change...");
+    println!("(params below must exactly match the pending proposal being cancelled)");
+
+    let params = build_config_params(
+        enable_threshold,
+        bridge_authority,
+        replace_admin_index,
+        replace_admin_pubkey,
+        mint_rate_limit,
+        mint_rate_period_slots,
+        burn_rate_limit,
+        burn_rate_period_slots,
+        per_tx_cap_mint,
+        per_tx_cap_burn,
+        min_bridge_amount,
+        supply_check_enabled,
+        config_timelock_secs,
+    )?;
 
     let tx = program
         .request()
@@ -534,7 +567,7 @@ pub fn handle_cancel_config(program: &Program<Arc<Keypair>>) -> Result<()> {
             admin: program.payer(),
             bridge_config,
         })
-        .args(solana_bridge_program::instruction::CancelConfig {})
+        .args(solana_bridge_program::instruction::CancelConfig { params })
         .send()?;
 
     println!("Transaction successful: {}", tx);

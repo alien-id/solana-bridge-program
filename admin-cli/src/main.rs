@@ -139,7 +139,34 @@ enum Commands {
         #[arg(long)]
         config_timelock_secs: Option<u32>,
     },
-    CancelConfig,
+    CancelConfig {
+        #[arg(long)]
+        enable_threshold: Option<u8>,
+        #[arg(long)]
+        bridge_authority: Option<String>,
+        #[arg(long)]
+        replace_admin_index: Option<u8>,
+        #[arg(long)]
+        replace_admin_pubkey: Option<String>,
+        #[arg(long)]
+        mint_rate_limit: Option<u64>,
+        #[arg(long)]
+        mint_rate_period_slots: Option<u64>,
+        #[arg(long)]
+        burn_rate_limit: Option<u64>,
+        #[arg(long)]
+        burn_rate_period_slots: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_mint: Option<u64>,
+        #[arg(long)]
+        per_tx_cap_burn: Option<u64>,
+        #[arg(long)]
+        min_bridge_amount: Option<u64>,
+        #[arg(long)]
+        supply_check_enabled: Option<bool>,
+        #[arg(long)]
+        config_timelock_secs: Option<u32>,
+    },
     RedeemVoucher {
         #[arg(long, help = "Voucher ID as a 64-character hex string (32 bytes)")]
         voucher_id: String,
@@ -389,7 +416,44 @@ fn main() -> Result<()> {
                 config_timelock_secs,
             )?
         }
-        Commands::CancelConfig => handle_cancel_config(&program)?,
+        Commands::CancelConfig {
+            enable_threshold,
+            bridge_authority,
+            replace_admin_index,
+            replace_admin_pubkey,
+            mint_rate_limit,
+            mint_rate_period_slots,
+            burn_rate_limit,
+            burn_rate_period_slots,
+            per_tx_cap_mint,
+            per_tx_cap_burn,
+            min_bridge_amount,
+            supply_check_enabled,
+            config_timelock_secs,
+        } => {
+            let bridge_authority = bridge_authority
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid bridge_authority: {}", e)))
+                .transpose()?;
+            let replace_admin_pubkey = replace_admin_pubkey
+                .map(|s| s.parse::<Pubkey>().map_err(|e| anyhow!("Invalid replace_admin_pubkey: {}", e)))
+                .transpose()?;
+            handle_cancel_config(
+                &program,
+                enable_threshold,
+                bridge_authority,
+                replace_admin_index,
+                replace_admin_pubkey,
+                mint_rate_limit,
+                mint_rate_period_slots,
+                burn_rate_limit,
+                burn_rate_period_slots,
+                per_tx_cap_mint,
+                per_tx_cap_burn,
+                min_bridge_amount,
+                supply_check_enabled,
+                config_timelock_secs,
+            )?
+        }
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()

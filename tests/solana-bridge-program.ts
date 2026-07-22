@@ -484,9 +484,12 @@ describe("solana-bridge-program", () => {
       .rpc();
   }
 
-  async function cancelConfig(signer: Keypair) {
+  async function cancelConfig(
+    signer: Keypair,
+    params: Parameters<typeof program.methods.voteUpdateConfig>[0]
+  ) {
     return await program.methods
-      .cancelConfig()
+      .cancelConfig(params)
       .accountsPartial({ admin: signer.publicKey })
       .signers([signer])
       .rpc();
@@ -3260,11 +3263,75 @@ describe("solana-bridge-program", () => {
       let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isFalse(config.pendingConfigEta.isZero(), "queued");
 
-      await cancelConfig(admin3);
+      await cancelConfig(admin3, raiseParams);
 
       config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.isTrue(config.pendingConfigEta.isZero(), "veto cleared the queue");
       assert.equal(config.perTxCapMint.toString(), "1000000", "raise not applied");
+    });
+
+    it("replaced admin cannot cancel their own removal (ReplacedAdminCannotVote)", async () => {
+      const newAdmin = Keypair.generate();
+      const replaceParams = {
+        ...baseParams,
+        replaceAdmin: { index: 3, newPubkey: newAdmin.publicKey },
+      };
+
+      // admin4 sits at index 3 (the replacement target); it cannot vote per
+      // ReplacedAdminCannotVote, so the queueing votes come from admin1-3.
+      await voteConfig(admin1, replaceParams);
+      await voteConfig(admin2, replaceParams);
+      await voteConfig(admin3, replaceParams);
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.pendingConfigEta.isZero(), "replace_admin queued");
+
+      try {
+        await cancelConfig(admin4, replaceParams);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("ReplacedAdminCannotVote");
+      }
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(
+        config.pendingConfigEta.isZero(),
+        "queue survives — the replacement target cannot self-veto"
+      );
+
+      // a non-targeted admin can still cancel the proposal
+      await cancelConfig(admin1, replaceParams);
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.pendingConfigEta.isZero(), "cancelled by a non-target admin");
+      assert.isTrue(
+        config.admins[3].equals(admin4.publicKey),
+        "admin4 untouched since the proposal was cancelled, not executed"
+      );
+    });
+
+    it("cancel_config rejects params that don't match the pending proposal (ConfigParamsMismatch)", async () => {
+      const raiseParams = { ...baseParams, perTxCapMint: new BN(1_500_000) };
+      await voteConfig(admin1, raiseParams);
+      await voteConfig(admin2, raiseParams);
+      await voteConfig(admin3, raiseParams);
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.pendingConfigEta.isZero(), "queued");
+
+      try {
+        await cancelConfig(admin1, { ...baseParams, minBridgeAmount: new BN(999) });
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("ConfigParamsMismatch");
+      }
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.pendingConfigEta.isZero(), "mismatched cancel did not clear the queue");
+
+      await cancelConfig(admin1, raiseParams);
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.pendingConfigEta.isZero(), "matching params cancel succeeds");
     });
 
     it("cannot start a new config vote while one is queued", async () => {
@@ -3280,7 +3347,7 @@ describe("solana-bridge-program", () => {
         expect(e.message || JSON.stringify(e)).to.include("ConfigAlreadyPending");
       }
 
-      await cancelConfig(admin1);
+      await cancelConfig(admin1, raiseParams);
     });
 
     it("changing the timelock is itself gated by the current timelock", async () => {
