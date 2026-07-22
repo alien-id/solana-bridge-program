@@ -2,7 +2,7 @@ use admin_cli::handlers::{
     handle_bridge, handle_disable, handle_info, handle_order_info,
     handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
-    handle_execute_config, handle_cancel_config,
+    handle_execute_config, handle_cancel_config, handle_clear_open_config_vote,
     handle_vote_set_observer,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
@@ -140,6 +140,7 @@ enum Commands {
         config_timelock_secs: Option<u32>,
     },
     CancelConfig,
+    ClearOpenConfigVote,
     RedeemVoucher {
         #[arg(long, help = "Voucher ID as a 64-character hex string (32 bytes)")]
         voucher_id: String,
@@ -390,6 +391,7 @@ fn main() -> Result<()> {
             )?
         }
         Commands::CancelConfig => handle_cancel_config(&program)?,
+        Commands::ClearOpenConfigVote => handle_clear_open_config_vote(&program)?,
         Commands::ReplaceBridgeAuthority { bridge_authority } => {
             let bridge_authority = bridge_authority
                 .parse::<Pubkey>()

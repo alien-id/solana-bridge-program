@@ -55,6 +55,10 @@ pub mod solana_bridge_program {
         update_config::cancel_config(ctx)
     }
 
+    pub fn clear_open_config_vote(ctx: Context<VoteUpdateConfig>) -> Result<()> {
+        update_config::clear_open_config_vote(ctx)
+    }
+
     pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], page_hint: u64) -> Result<()> {
         bridge::handler(ctx, amount, alien_address, page_hint)
     }

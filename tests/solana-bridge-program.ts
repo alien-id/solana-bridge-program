@@ -1511,6 +1511,127 @@ describe("solana-bridge-program", () => {
     });
   });
 
+  describe("clear_open_config_vote", () => {
+    const baseParams = {
+      enableThreshold: null,
+      bridgeAuthority: null,
+      mintRateLimit: null,
+      mintRatePeriodSlots: null,
+      burnRateLimit: null,
+      burnRatePeriodSlots: null,
+      perTxCapMint: null,
+      perTxCapBurn: null,
+      minBridgeAmount: null,
+      replaceAdmin: null,
+      supplyCheckEnabled: null,
+      configTimelockSecs: null,
+    };
+
+    it("NotAdmin — non-admin cannot clear an open config vote", async () => {
+      try {
+        await program.methods
+          .clearOpenConfigVote()
+          .accountsPartial({ admin: outsider.publicKey })
+          .signers([outsider])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NotAdmin");
+      }
+    });
+
+    it("NoPendingConfig — nothing to clear when no votes are open", async () => {
+      const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false, false, false]);
+
+      try {
+        await program.methods
+          .clearOpenConfigVote()
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("NoPendingConfig");
+      }
+    });
+
+    it("a non-participating admin can clear a pinned open round, unblocking alternate proposals", async () => {
+      const pinnedParams = { ...baseParams, minBridgeAmount: new BN(111) };
+      await voteConfig(admin1, pinnedParams);
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [true, false, false, false, false]);
+      const zeroHash = new Array(32).fill(0);
+      assert.notDeepEqual(
+        Array.from(config.pendingConfigHash),
+        zeroHash,
+        "admin1's proposal pinned the hash"
+      );
+
+      // admin4 disagrees with admin1's pinned proposal; before this fix the
+      // only options were to endorse the same hash or wait for admin1 to revoke.
+      await program.methods
+        .clearOpenConfigVote()
+        .accountsPartial({ admin: admin4.publicKey })
+        .signers([admin4])
+        .rpc();
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(
+        config.configVotes,
+        [false, false, false, false, false],
+        "votes cleared"
+      );
+      assert.deepEqual(
+        Array.from(config.pendingConfigHash),
+        zeroHash,
+        "pinned hash cleared"
+      );
+
+      // a different proposal can now be voted on without ConfigParamsMismatch
+      const altParams = { ...baseParams, minBridgeAmount: new BN(222) };
+      await voteConfig(admin4, altParams);
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.deepEqual(config.configVotes, [false, false, false, true, false]);
+
+      // cleanup so later tests start from a clean slate
+      await program.methods
+        .clearOpenConfigVote()
+        .accountsPartial({ admin: admin1.publicKey })
+        .signers([admin1])
+        .rpc();
+    });
+
+    it("ConfigAlreadyPending — cannot clear an already-queued proposal (use cancel_config instead)", async () => {
+      const raiseParams = {
+        ...baseParams,
+        perTxCapMint: PER_TX_CAP.add(new BN(1)),
+      };
+      await voteConfig(admin1, raiseParams);
+      await voteConfig(admin2, raiseParams);
+      await voteConfig(admin3, raiseParams);
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isFalse(config.pendingConfigEta.isZero(), "queued");
+
+      try {
+        await program.methods
+          .clearOpenConfigVote()
+          .accountsPartial({ admin: admin1.publicKey })
+          .signers([admin1])
+          .rpc();
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.error?.errorCode?.code).to.equal("ConfigAlreadyPending");
+      }
+
+      await cancelConfig(admin1);
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.isTrue(config.pendingConfigEta.isZero(), "cleaned up via cancel_config");
+    });
+  });
+
   describe("independent_pause_states", () => {
     it("pausing mint does not change burn_paused", async () => {
       const before = await program.account.bridgeConfig.fetch(bridgeConfigPda);
