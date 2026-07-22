@@ -325,15 +325,29 @@ pub fn execute_config(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams
     Ok(())
 }
 
-pub fn cancel_config(ctx: Context<VoteUpdateConfig>) -> Result<()> {
+pub fn cancel_config(ctx: Context<VoteUpdateConfig>, params: UpdateConfigParams) -> Result<()> {
     let config = &mut ctx.accounts.bridge_config;
     let admin_key = ctx.accounts.admin.key();
 
-    require!(
-        config.admins.iter().any(|a| a == &admin_key),
-        BridgeError::NotAdmin
-    );
+    let admin_index = config
+        .admins
+        .iter()
+        .position(|a| a == &admin_key)
+        .ok_or(BridgeError::NotAdmin)?;
     require!(config.pending_config_eta != 0, BridgeError::NoPendingConfig);
+
+    let params_hash = compute_params_hash(&params)?;
+    require!(
+        params_hash == config.pending_config_hash,
+        BridgeError::ConfigParamsMismatch
+    );
+
+    if let Some(replace) = &params.replace_admin {
+        require!(
+            admin_index != replace.index as usize,
+            BridgeError::ReplacedAdminCannotVote
+        );
+    }
 
     config.pending_config_hash = [0u8; 32];
     config.pending_config_eta = 0;

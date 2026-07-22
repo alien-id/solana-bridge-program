@@ -51,8 +51,8 @@ pub mod solana_bridge_program {
         update_config::execute_config(ctx, params)
     }
 
-    pub fn cancel_config(ctx: Context<VoteUpdateConfig>) -> Result<()> {
-        update_config::cancel_config(ctx)
+    pub fn cancel_config(ctx: Context<VoteUpdateConfig>, params: update_config::UpdateConfigParams) -> Result<()> {
+        update_config::cancel_config(ctx, params)
     }
 
     pub fn bridge(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], page_hint: u64) -> Result<()> {
