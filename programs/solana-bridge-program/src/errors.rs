@@ -66,4 +66,8 @@ pub enum BridgeError {
     InvalidPageHint,
     #[msg("Proposed observer address does not match previous votes")]
     ObserverVoteMismatch,
+    #[msg("waln_mint must not have a freeze authority set")]
+    MintFreezeAuthoritySet,
+    #[msg("waln_mint must not use Pausable, PermanentDelegate, or a Frozen default account state")]
+    ForbiddenMintExtension,
 }

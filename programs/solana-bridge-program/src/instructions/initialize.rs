@@ -2,6 +2,9 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke;
 use anchor_spl::token_2022::Token2022;
 use anchor_spl::token_interface::{Mint, spl_token_2022};
+use spl_token_2022::extension::default_account_state::DefaultAccountState;
+use spl_token_2022::extension::{BaseStateWithExtensions, ExtensionType, StateWithExtensions};
+use spl_token_2022::state::{AccountState, Mint as MintState};
 use crate::constants::{BRIDGE_CONFIG_SEED, MAX_TIMELOCK_SECS, MINT_AUTHORITY_SEED, NUM_ADMINS};
 use crate::errors::BridgeError;
 use crate::state::{BridgeConfig, RateLimit};
@@ -98,6 +101,42 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
         ctx.accounts.waln_mint.supply == 0,
         BridgeError::InvalidParam
     );
+
+    require!(
+        ctx.accounts.waln_mint.freeze_authority.is_none(),
+        BridgeError::MintFreezeAuthoritySet
+    );
+
+    {
+        let mint_account_info = ctx.accounts.waln_mint.to_account_info();
+        let mint_data = mint_account_info
+            .try_borrow_data()
+            .map_err(|_| error!(BridgeError::CpiError))?;
+        let mint_with_extensions = StateWithExtensions::<MintState>::unpack(&mint_data)
+            .map_err(|_| error!(BridgeError::ForbiddenMintExtension))?;
+        let extension_types = mint_with_extensions
+            .get_extension_types()
+            .map_err(|_| error!(BridgeError::ForbiddenMintExtension))?;
+
+        require!(
+            !extension_types.contains(&ExtensionType::Pausable),
+            BridgeError::ForbiddenMintExtension
+        );
+        require!(
+            !extension_types.contains(&ExtensionType::PermanentDelegate),
+            BridgeError::ForbiddenMintExtension
+        );
+
+        if extension_types.contains(&ExtensionType::DefaultAccountState) {
+            let default_state = mint_with_extensions
+                .get_extension::<DefaultAccountState>()
+                .map_err(|_| error!(BridgeError::ForbiddenMintExtension))?;
+            require!(
+                default_state.state != AccountState::Frozen as u8,
+                BridgeError::ForbiddenMintExtension
+            );
+        }
+    }
 
     for i in 0..NUM_ADMINS {
         require!(params.admins[i] != Pubkey::default(), BridgeError::InvalidPubkey);
