@@ -66,4 +66,6 @@ pub enum BridgeError {
     InvalidPageHint,
     #[msg("Proposed observer address does not match previous votes")]
     ObserverVoteMismatch,
+    #[msg("No pending observer vote to clear")]
+    NoPendingObserverVote,
 }

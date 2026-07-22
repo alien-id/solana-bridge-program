@@ -3,7 +3,7 @@ use admin_cli::handlers::{
     handle_initialize, handle_redeem_voucher, handle_replace_bridge_authority,
     handle_revoke_config_vote, handle_vote_enable, handle_vote_update_config,
     handle_execute_config, handle_cancel_config,
-    handle_vote_set_observer,
+    handle_vote_set_observer, handle_clear_open_observer_vote,
 };
 use anchor_client::solana_sdk::commitment_config::CommitmentConfig;
 use anchor_client::solana_sdk::pubkey::Pubkey;
@@ -172,6 +172,7 @@ enum Commands {
         #[arg(long)]
         observer: String,
     },
+    ClearOpenObserverVote,
 }
 
 fn parse_pause_target(s: &str) -> Result<PauseTarget, String> {
@@ -414,6 +415,7 @@ fn main() -> Result<()> {
                 .map_err(|e| anyhow!("Invalid observer pubkey: {}", e))?;
             handle_vote_set_observer(&program, observer)?
         }
+        Commands::ClearOpenObserverVote => handle_clear_open_observer_vote(&program)?,
     }
 
     Ok(())

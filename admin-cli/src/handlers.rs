@@ -626,6 +626,25 @@ pub fn handle_vote_set_observer(
     Ok(())
 }
 
+pub fn handle_clear_open_observer_vote(program: &Program<Arc<Keypair>>) -> Result<()> {
+    let program_id = program.id();
+    let (bridge_config, _) = get_bridge_config_address(&program_id);
+
+    println!("Clearing the open (below-threshold) observer vote round...");
+
+    let tx = program
+        .request()
+        .accounts(solana_bridge_program::accounts::VoteSetObserver {
+            admin: program.payer(),
+            bridge_config,
+        })
+        .args(solana_bridge_program::instruction::ClearOpenObserverVote {})
+        .send()?;
+
+    println!("Transaction successful: {}", tx);
+    Ok(())
+}
+
 pub fn handle_bridge(
     program: &Program<Arc<Keypair>>,
     amount: u64,

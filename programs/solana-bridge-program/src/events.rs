@@ -72,3 +72,8 @@ pub struct ObserverSet {
     pub new_observer: Pubkey,
     pub actor: Pubkey,
 }
+
+#[event]
+pub struct ObserverVoteCleared {
+    pub actor: Pubkey,
+}
