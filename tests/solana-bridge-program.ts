@@ -1953,6 +1953,29 @@ describe("solana-bridge-program", () => {
     };
   }
 
+  function fillAlienAddress(i: number): number[] {
+    const buf = Buffer.alloc(16);
+    buf[0] = 0xfe;
+    buf.writeBigUInt64BE(BigInt(i), 8);
+    return Array.from(buf);
+  }
+
+  async function fillPagesConcurrently(
+    startIndex: number,
+    count: number,
+    submitOne: (alienAddress: number[]) => Promise<string>,
+    batchSize = 25
+  ) {
+    for (let done = 0; done < count; done += batchSize) {
+      const batchCount = Math.min(batchSize, count - done);
+      const promises: Promise<string>[] = [];
+      for (let j = 0; j < batchCount; j++) {
+        promises.push(submitOne(fillAlienAddress(startIndex + done + j)));
+      }
+      await Promise.all(promises);
+    }
+  }
+
   // Total orders IS the order count — no page-header fetch needed.
   async function getOrderCount(): Promise<bigint> {
     const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
@@ -2349,7 +2372,13 @@ describe("solana-bridge-program", () => {
         const info = await connection.getAccountInfo(pagePda, "confirmed");
 
         assert.isNotNull(info, "page account must exist after bridging");
-        assert.equal(info!.data.length, PAGE_LEN, "page length must equal PAGE_LEN");
+        const count = readPageCount(info!.data);
+        assert.equal(
+          info!.data.length,
+          HEADER_LEN + count * ENTRY_LEN,
+          "page length must equal header + count * entry_len"
+        );
+        assert.isAtMost(info!.data.length, PAGE_LEN, "page must never exceed PAGE_LEN");
         assert.isTrue(
           info!.owner.equals(program.programId),
           "page must be owned by the bridge program"
@@ -2379,6 +2408,50 @@ describe("solana-bridge-program", () => {
         const countAfter = readPageCount(infoAfter!.data);
 
         assert.equal(countAfter, countBefore + 1, "page count must increment by 1");
+      });
+
+      it("caller pays only the incremental rent for their own entry, not the full page rent", async () => {
+        const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+        const pageIndex = BigInt(config.totalOrders.toString()) / BigInt(PAGE_CAPACITY);
+        const pagePda = findOrderPagePda(program.programId, pageIndex);
+
+        const infoBefore = await connection.getAccountInfo(pagePda, "confirmed");
+        assert.isNotNull(infoBefore, "page must already exist at this point in the suite");
+        const lenBefore = infoBefore!.data.length;
+        const balanceBefore = await connection.getBalance(bridgeUser.publicKey, "confirmed");
+
+        await program.methods
+          .bridge(BRIDGE_AMOUNT, alienAddress, await getPageHint())
+          .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+          .signers([bridgeUser])
+          .rpc(CONFIRMED_TX_OPTS);
+
+        const infoAfter = await connection.getAccountInfo(pagePda, "confirmed");
+        const balanceAfter = await connection.getBalance(bridgeUser.publicKey, "confirmed");
+
+        assert.equal(
+          infoAfter!.data.length,
+          lenBefore + ENTRY_LEN,
+          "page grows by exactly one entry's worth of bytes"
+        );
+
+        const rentBefore = await connection.getMinimumBalanceForRentExemption(lenBefore);
+        const rentAfter = await connection.getMinimumBalanceForRentExemption(lenBefore + ENTRY_LEN);
+        const expectedDelta = rentAfter - rentBefore;
+        const spent = balanceBefore - balanceAfter;
+
+        assert.equal(
+          spent,
+          expectedDelta,
+          "caller (fee payer is the provider wallet, not bridgeUser) is charged exactly the incremental rent for growing the page by one entry"
+        );
+
+        const fullPageRent = await connection.getMinimumBalanceForRentExemption(PAGE_LEN);
+        assert.isBelow(
+          spent,
+          Math.floor(fullPageRent / 50),
+          "a single entry's incremental rent must be a small fraction of the full page's rent"
+        );
       });
     });
 
@@ -2695,26 +2768,20 @@ describe("solana-bridge-program", () => {
 
         assert.isTrue(remaining > 0n, `page 0 already full at count ${countBefore}`);
 
-        // fill page 0 to the last slot, using the minimum amount to conserve tokens
+        // fill page 0 to the last slot, using the minimum amount to conserve tokens.
+        // One MINT_TO_USER (10,000,000) comfortably covers PAGE_CAPACITY (408)
+        // fills at FILL_AMOUNT (1,000) each — no periodic top-up needed.
         const FILL_AMOUNT = new BN(1_000);
         await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
-        for (let i = 0n; i < remaining; i++) {
-          await program.methods
-            .bridge(FILL_AMOUNT, alienAddress, await getPageHint())
-            .accountsPartial(await bridgeAccounts(bridgeUser.publicKey))
+        const fillPageHint = await getPageHint();
+        const fillAccounts = await bridgeAccounts(bridgeUser.publicKey);
+        await fillPagesConcurrently(0, Number(remaining), (alien) =>
+          program.methods
+            .bridge(FILL_AMOUNT, alien, fillPageHint)
+            .accountsPartial(fillAccounts)
             .signers([bridgeUser])
-            .rpc(CONFIRMED_TX_OPTS);
-
-          // top up periodically so bridgeUser never runs dry
-          if (i % 200n === 199n) {
-            await mintViaRedeemVoucher(
-              bridgeUser,
-              bridgeUser.publicKey,
-              bridgeUserAta,
-              MINT_TO_USER
-            );
-          }
-        }
+            .rpc(CONFIRMED_TX_OPTS)
+        );
 
         const countAtCap = await getOrderCount();
         assert.equal(
@@ -2776,7 +2843,11 @@ describe("solana-bridge-program", () => {
           "confirmed"
         );
         assert.isNotNull(page1Info, "page 1 must be created on rollover");
-        assert.equal(page1Info!.data.length, PAGE_LEN, "page 1 length");
+        assert.equal(
+          page1Info!.data.length,
+          HEADER_LEN + ENTRY_LEN,
+          "page 1 grew only enough for its single entry, not the full PAGE_LEN"
+        );
         assert.isTrue(
           Buffer.from(page1Info!.data.subarray(0, 8)).equals(Buffer.from(PAGE_DISCRIMINATOR)),
           "page 1 discriminator"
@@ -2831,23 +2902,25 @@ describe("solana-bridge-program", () => {
         const FILL_AMOUNT = new BN(1_000);
         const fillLoPda = findOrderPagePda(program.programId, currentIndex);
         const fillHiPda = findOrderPagePda(program.programId, currentIndex + 1n);
-        for (let i = countNow; i < TARGET; i++) {
-          await program.methods
-            .bridge(FILL_AMOUNT, alienAddress, new BN(currentIndex.toString()))
-            .accountsStrict({
-              caller: bridgeUser.publicKey,
-              user: bridgeUser.publicKey,
-              bridgeConfig: bridgeConfigPda,
-              walnMint,
-              userTokenAccount: bridgeUserAta,
-              orderPageLo: fillLoPda,
-              orderPageHi: fillHiPda,
-              tokenProgram: TOKEN_2022_PROGRAM_ID,
-              systemProgram: SystemProgram.programId,
-            })
+        const fillPageHintBN = new BN(currentIndex.toString());
+        const fillAccountsStrict = {
+          caller: bridgeUser.publicKey,
+          user: bridgeUser.publicKey,
+          bridgeConfig: bridgeConfigPda,
+          walnMint,
+          userTokenAccount: bridgeUserAta,
+          orderPageLo: fillLoPda,
+          orderPageHi: fillHiPda,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        };
+        await fillPagesConcurrently(countNow, TARGET - countNow, (alien) =>
+          program.methods
+            .bridge(FILL_AMOUNT, alien, fillPageHintBN)
+            .accountsStrict(fillAccountsStrict)
             .signers([bridgeUser])
-            .rpc(CONFIRMED_TX_OPTS);
-        }
+            .rpc(CONFIRMED_TX_OPTS)
+        );
 
         // Ensure enough balance for 3 × BRIDGE_AMOUNT
         await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
@@ -2960,29 +3033,30 @@ describe("solana-bridge-program", () => {
         const bugLoPda = findOrderPagePda(program.programId, currentIndex);
         const bugHiPda = findOrderPagePda(program.programId, currentIndex + 1n);
 
-        // small fill amount + generous minting so bridgeUser never runs dry
+        // small fill amount + generous minting so bridgeUser never runs dry.
+        // One MINT_TO_USER comfortably covers up to PAGE_CAPACITY fills — no
+        // periodic top-up needed.
         const FILL_AMOUNT = new BN(1_000);
         await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
-        for (let i = 0; i < remaining; i++) {
-          if (i % 200 === 199) {
-            await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
-          }
-          await program.methods
-            .bridge(FILL_AMOUNT, alienAddress, new BN(currentIndex.toString()))
-            .accountsStrict({
-              caller: bridgeUser.publicKey,
-              user: bridgeUser.publicKey,
-              bridgeConfig: bridgeConfigPda,
-              walnMint,
-              userTokenAccount: bridgeUserAta,
-              orderPageLo: bugLoPda,
-              orderPageHi: bugHiPda,
-              tokenProgram: TOKEN_2022_PROGRAM_ID,
-              systemProgram: SystemProgram.programId,
-            })
+        const bugPageHintBN = new BN(currentIndex.toString());
+        const bugAccountsStrict = {
+          caller: bridgeUser.publicKey,
+          user: bridgeUser.publicKey,
+          bridgeConfig: bridgeConfigPda,
+          walnMint,
+          userTokenAccount: bridgeUserAta,
+          orderPageLo: bugLoPda,
+          orderPageHi: bugHiPda,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        };
+        await fillPagesConcurrently(0, remaining, (alien) =>
+          program.methods
+            .bridge(FILL_AMOUNT, alien, bugPageHintBN)
+            .accountsStrict(bugAccountsStrict)
             .signers([bridgeUser])
-            .rpc(CONFIRMED_TX_OPTS);
-        }
+            .rpc(CONFIRMED_TX_OPTS)
+        );
 
         await mintViaRedeemVoucher(bridgeUser, bridgeUser.publicKey, bridgeUserAta, MINT_TO_USER);
 
@@ -3006,7 +3080,11 @@ describe("solana-bridge-program", () => {
         // The previously-griefed PDA is now a proper, program-owned order page.
         const postInfo = await connection.getAccountInfo(nextPagePda, "confirmed");
         assert.isNotNull(postInfo, "page must exist after rollover");
-        assert.equal(postInfo!.data.length, PAGE_LEN, "page allocated to PAGE_LEN");
+        assert.equal(
+          postInfo!.data.length,
+          HEADER_LEN + ENTRY_LEN,
+          "page grew only enough for its single entry, not the full PAGE_LEN"
+        );
         assert.isTrue(
           postInfo!.owner.equals(program.programId),
           "page reassigned to the bridge program"
