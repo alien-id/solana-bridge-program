@@ -1,6 +1,8 @@
-//! Raw byte schema for an append-only orders page (v2: fixed-size pages).
+//! Raw byte schema for an append-only orders page (v2: bounded-size pages).
 //!
-//! A page is one PDA account of fixed size `PAGE_LEN`, never reallocated. Orders
+//! A page is one PDA account capped at `PAGE_LEN`, grown incrementally by
+//! exactly one entry's worth of bytes per append (see `ensure_page_len` in
+//! `instructions/bridge.rs`) rather than allocated in full upfront. Orders
 //! are fixed-size entries packed by byte offset. An order's location is the pair
 //! (`page_index`, `in_page_offset`); pages fill sequentially and each page stores
 //! its own `count`/`capacity`, so a reader walks pages by their self-described
@@ -38,7 +40,13 @@ pub const ENTRY_LEN: usize = 25;
 /// Current entry schema version stamped on every appended entry.
 pub const ENTRY_VERSION: u8 = 0;
 
-/// One page == one CPI-created account; capped at `MAX_PERMITTED_DATA_INCREASE`.
+/// A page account grows incrementally (one caller pays for exactly the bytes
+/// their own entry adds — see `ensure_page_len` in `instructions/bridge.rs`),
+/// so this is a ceiling on how large a page is ever allowed to get, not an
+/// upfront allocation cost. Bumping it only affects pages created afterwards —
+/// each page stamps its own `capacity`/`entry_len` into its header at creation
+/// (see module docs above), so historical pages keep whatever width they were
+/// created with.
 pub const PAGE_LEN: usize = 10_240;
 
 /// Fixed-size entries that fit in a single page after the header.

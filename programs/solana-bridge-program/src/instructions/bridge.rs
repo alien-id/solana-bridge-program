@@ -7,8 +7,8 @@ use crate::constants::{BRIDGE_CONFIG_SEED, NUM_ADMINS, ORDER_PAGE_SEED};
 use crate::errors::BridgeError;
 use crate::events::{BridgeOrderCreated, SupplyMismatchPaused};
 use crate::state::{
-    BridgeConfig, OrderEntry, ENTRY_VERSION, PAGE_LEN, read_capacity, read_count, write_count,
-    write_header,
+    BridgeConfig, OrderEntry, ENTRY_LEN, ENTRY_VERSION, HEADER_LEN, read_capacity, read_count,
+    write_count, write_header,
 };
 
 #[derive(Accounts)]
@@ -165,6 +165,17 @@ pub fn handler(ctx: Context<Bridge<'_>>, amount: u64, alien_address: [u8; 16], p
         (next_ai, next_page, next_offset)
     };
 
+    let needed_len = HEADER_LEN
+        .checked_add(
+            (target_offset as usize)
+                .checked_add(1)
+                .ok_or(BridgeError::Overflow)?
+                .checked_mul(ENTRY_LEN)
+                .ok_or(BridgeError::Overflow)?,
+        )
+        .ok_or(BridgeError::Overflow)?;
+    ensure_page_len(&target_ai, &caller_ai, &system_ai, needed_len)?;
+
     // Append the entry at the page's own current count and bump that count.
     {
         let mut data = target_ai.try_borrow_mut_data()?;
@@ -251,7 +262,7 @@ fn create_page<'info>(
     bump: u8,
     program_id: &Pubkey,
 ) -> Result<()> {
-    let needed = Rent::get()?.minimum_balance(PAGE_LEN);
+    let needed = Rent::get()?.minimum_balance(HEADER_LEN);
     let idx = page_index.to_le_bytes();
     let seeds: &[&[u8]] = &[ORDER_PAGE_SEED, &idx, &[bump]];
 
@@ -267,7 +278,7 @@ fn create_page<'info>(
                 &[seeds],
             ),
             needed,
-            PAGE_LEN as u64,
+            HEADER_LEN as u64,
             program_id,
         )?;
     } else {
@@ -294,7 +305,7 @@ fn create_page<'info>(
                 },
                 &[seeds],
             ),
-            PAGE_LEN as u64,
+            HEADER_LEN as u64,
         )?;
         system_program::assign(
             CpiContext::new_with_signer(
@@ -310,5 +321,35 @@ fn create_page<'info>(
 
     let mut data = page.try_borrow_mut_data()?;
     write_header(&mut data).map_err(|_| error!(BridgeError::InvalidOrderPage))?;
+    Ok(())
+}
+
+fn ensure_page_len<'info>(
+    page: &AccountInfo<'info>,
+    payer: &AccountInfo<'info>,
+    system_program: &AccountInfo<'info>,
+    needed_len: usize,
+) -> Result<()> {
+    if page.data_len() >= needed_len {
+        return Ok(());
+    }
+
+    let needed_lamports = Rent::get()?.minimum_balance(needed_len);
+    let current_lamports = page.lamports();
+    if needed_lamports > current_lamports {
+        system_program::transfer(
+            CpiContext::new(
+                system_program.clone(),
+                Transfer {
+                    from: payer.clone(),
+                    to: page.clone(),
+                },
+            ),
+            needed_lamports - current_lamports,
+        )?;
+    }
+
+    page.resize(needed_len)
+        .map_err(|_| error!(BridgeError::InvalidOrderPage))?;
     Ok(())
 }
