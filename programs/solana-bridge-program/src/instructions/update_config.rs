@@ -165,23 +165,17 @@ fn apply_config(config: &mut BridgeConfig, params: &UpdateConfigParams) -> Resul
     }
     if let Some(v) = params.mint_rate_limit {
         config.mint_rate.limit = v;
-        config.mint_rate.remaining = v;
-        config.mint_rate.last_slot = 0;
+        config.mint_rate.remaining = config.mint_rate.remaining.min(v);
     }
     if let Some(v) = params.mint_rate_period_slots {
         config.mint_rate.period_slots = v;
-        config.mint_rate.remaining = config.mint_rate.limit;
-        config.mint_rate.last_slot = 0;
     }
     if let Some(v) = params.burn_rate_limit {
         config.burn_rate.limit = v;
-        config.burn_rate.remaining = v;
-        config.burn_rate.last_slot = 0;
+        config.burn_rate.remaining = config.burn_rate.remaining.min(v);
     }
     if let Some(v) = params.burn_rate_period_slots {
         config.burn_rate.period_slots = v;
-        config.burn_rate.remaining = config.burn_rate.limit;
-        config.burn_rate.last_slot = 0;
     }
     if let Some(v) = params.per_tx_cap_mint {
         config.per_tx_cap_mint = v;

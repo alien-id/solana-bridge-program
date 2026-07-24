@@ -1758,6 +1758,8 @@ describe("solana-bridge-program", () => {
         mintRatePeriodSlots: PERIOD,
       });
 
+      await waitForSlots(connection, PERIOD.toNumber() + 5);
+
       await mintViaRedeemVoucher(
         rateLimitRecipient,
         rateLimitRecipient.publicKey,
@@ -1810,6 +1812,108 @@ describe("solana-bridge-program", () => {
 
       const config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
       assert.equal(config.mintRate.limit.toString(), PER_TX_CAP.toString());
+    });
+
+    it("non-timelocked mint rate edit preserves a depleted bucket (no reset to full)", async () => {
+      const LIMIT = new BN(3_000_000);
+      const SHORT_PERIOD = new BN(20);
+
+      await governConfig({
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRatePeriodSlots: SHORT_PERIOD,
+      });
+      await waitForSlots(connection, SHORT_PERIOD.toNumber() + 5); // refill to `limit`
+
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        LIMIT
+      );
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.mintRate.remaining.toString(), "0", "bucket drained");
+      const drainedSlot = config.mintRate.lastSlot;
+      assert.isFalse(drainedSlot.isZero(), "last_slot recorded at drain");
+
+      const LARGE_PERIOD = new BN(1_000_000);
+      await governConfig({
+        ...baseParams,
+        mintRateLimit: LIMIT, // equal -> non-timelocked
+        mintRatePeriodSlots: LARGE_PERIOD, // increase -> non-timelocked
+      });
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.mintRate.remaining.toString(),
+        "0",
+        "depleted bucket preserved across a non-timelocked rate edit"
+      );
+      assert.equal(
+        config.mintRate.lastSlot.toString(),
+        drainedSlot.toString(),
+        "last_slot preserved (not reset to the full-bucket sentinel 0)"
+      );
+
+      try {
+        await mintViaRedeemVoucher(
+          rateLimitRecipient,
+          rateLimitRecipient.publicKey,
+          rateLimitAta,
+          LIMIT
+        );
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.message || JSON.stringify(e)).to.include("RateLimitExceeded");
+      }
+
+      await governConfig({
+        ...baseParams,
+        mintRateLimit: PER_TX_CAP,
+        mintRatePeriodSlots: new BN(216_000),
+      });
+    });
+
+    it("mint limit decrease clamps remaining to the new limit", async () => {
+      const LIMIT = new BN(4_000_000);
+      const PERIOD = new BN(20);
+
+      await governConfig({
+        ...baseParams,
+        mintRateLimit: LIMIT,
+        mintRatePeriodSlots: PERIOD,
+      });
+      await waitForSlots(connection, PERIOD.toNumber() + 5);
+      await mintViaRedeemVoucher(
+        rateLimitRecipient,
+        rateLimitRecipient.publicKey,
+        rateLimitAta,
+        new BN(1_000_000)
+      );
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.mintRate.remaining.toString(),
+        "3000000",
+        "partial drain leaves limit - spent"
+      );
+
+      const NEW_LIMIT = new BN(2_000_000);
+      await governConfig({ ...baseParams, mintRateLimit: NEW_LIMIT });
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.mintRate.remaining.toString(),
+        NEW_LIMIT.toString(),
+        "remaining clamped to the reduced limit"
+      );
+
+      await governConfig({
+        ...baseParams,
+        mintRateLimit: PER_TX_CAP,
+        mintRatePeriodSlots: new BN(216_000),
+      });
     });
 
   });
@@ -3186,12 +3290,69 @@ describe("solana-bridge-program", () => {
         burnRatePeriodSlots: PERIOD,
       });
 
+      // A rate edit no longer resets the bucket to full (it preserves in-period
+      // progress), so wait a full period to refill to `limit` before draining.
+      await waitForSlots(connection, PERIOD.toNumber() + 5);
+
       await burn(LIMIT);
 
       await waitForSlots(connection, PERIOD.toNumber() + 5);
 
       await burn(LIMIT);
 
+      await governConfig({
+        ...baseParams,
+        burnRateLimit: PER_TX_CAP,
+        burnRatePeriodSlots: new BN(216_000),
+      });
+    });
+
+    it("non-timelocked burn rate edit preserves a depleted bucket (no reset to full)", async () => {
+      const LIMIT = new BN(3_000_000);
+      const SHORT_PERIOD = new BN(20);
+
+      // Establish a known-full bucket, then drain it completely.
+      await governConfig({
+        ...baseParams,
+        burnRateLimit: LIMIT,
+        burnRatePeriodSlots: SHORT_PERIOD,
+      });
+      await waitForSlots(connection, SHORT_PERIOD.toNumber() + 5); // refill to `limit`
+
+      await burn(LIMIT);
+
+      let config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(config.burnRate.remaining.toString(), "0", "bucket drained");
+      const drainedSlot = config.burnRate.lastSlot;
+      assert.isFalse(drainedSlot.isZero(), "last_slot recorded at drain");
+
+      const LARGE_PERIOD = new BN(1_000_000);
+      await governConfig({
+        ...baseParams,
+        burnRateLimit: LIMIT, // equal -> non-timelocked
+        burnRatePeriodSlots: LARGE_PERIOD, // increase -> non-timelocked
+      });
+
+      config = await program.account.bridgeConfig.fetch(bridgeConfigPda);
+      assert.equal(
+        config.burnRate.remaining.toString(),
+        "0",
+        "depleted bucket preserved across a non-timelocked rate edit"
+      );
+      assert.equal(
+        config.burnRate.lastSlot.toString(),
+        drainedSlot.toString(),
+        "last_slot preserved (not reset to the full-bucket sentinel 0)"
+      );
+
+      try {
+        await burn(LIMIT);
+        assert.fail("should have thrown");
+      } catch (e: any) {
+        expect(e.message || JSON.stringify(e)).to.include("RateLimitExceeded");
+      }
+
+      // Restore a permissive limit for subsequent suites.
       await governConfig({
         ...baseParams,
         burnRateLimit: PER_TX_CAP,
