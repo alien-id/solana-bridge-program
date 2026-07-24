@@ -17,8 +17,8 @@ export const ENTRY_LEN = 25;
 
 export const ENTRY_VERSION = 0;
 
-export const PAGE_LEN = 10_240;
-export const PAGE_CAPACITY = Math.floor((PAGE_LEN - HEADER_LEN) / ENTRY_LEN);
+export const PAGE_CAPACITY = 408;
+export const PAGE_LEN = HEADER_LEN + PAGE_CAPACITY * ENTRY_LEN; // = 10_218
 
 export interface OrderEntry {
   version: number;
