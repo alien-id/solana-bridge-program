@@ -38,11 +38,14 @@ pub const ENTRY_LEN: usize = 25;
 /// Current entry schema version stamped on every appended entry.
 pub const ENTRY_VERSION: u8 = 0;
 
-/// One page == one CPI-created account; capped at `MAX_PERMITTED_DATA_INCREASE`.
-pub const PAGE_LEN: usize = 10_240;
+/// Fixed-size entries that fit in a single page after the header. This is the
+/// intended capacity; `PAGE_LEN` is derived from it below so the account is
+/// funded/allocated for exactly its usable bytes, with no unusable trailing
+/// padding left over from a rounded-down division.
+pub const PAGE_CAPACITY: usize = 408;
 
-/// Fixed-size entries that fit in a single page after the header.
-pub const PAGE_CAPACITY: usize = (PAGE_LEN - HEADER_LEN) / ENTRY_LEN; // = 408
+/// One page == one CPI-created account; well under `MAX_PERMITTED_DATA_INCREASE`.
+pub const PAGE_LEN: usize = HEADER_LEN + PAGE_CAPACITY * ENTRY_LEN; // = 10_218
 
 /// Decoded view of one order-page entry. Not stored as a struct on-chain; this
 /// is only the in-memory shape produced/consumed by the codec below.
